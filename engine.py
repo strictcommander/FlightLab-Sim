@@ -420,38 +420,10 @@ def _merge_runs(points):
         p["support_runs"] = runs
 
 
-class Engine:
-    """公开标定、私有点位和流式帧接口。调用方负责将真值与公开数据隔离。"""
+class Aircraft:
+    """统一装配表面与黑点。预览和原图采用同一套点位及跨面覆盖规则。"""
 
-    def __init__(self, cfg, backgrounds=None, textures=None):
-        cfg = deepcopy(cfg)
-        self.seed = _integer(cfg["seed"], 0)
-        self.count = _integer(cfg["frame_count"], 1)
-        for c in cfg["cameras"]:
-            if "timestamps_ns" in c:
-                times = c["timestamps_ns"]
-                _check(type(times) is list and len(times) == self.count
-                       and all(type(t) is int for t in times)
-                       and all(a < b for a, b in zip(times, times[1:])),
-                       "相机时间戳须为长度等于帧数的严格递增整数列表")
-        if any("timestamps_ns" not in c for c in cfg["cameras"]):
-            self.start = _integer(cfg["start_ns"])
-            self.period = _integer(cfg["period_ns"], 1)
-        self.motion = _Trajectory(cfg["trajectory"])
-        fields = ("camera_id", "width", "height", "K", "dist", "R_cw", "t_cw_m", "exposure_ns")
-        self.calibration = [{k: c[k] for k in fields} for c in cfg["cameras"]]
-        ids = [c["camera_id"] for c in self.calibration]
-        _check(len(set(ids)) == len(ids) >= 2 and all(isinstance(i, str) and i for i in ids),
-               "至少需要两台相机且名称唯一")
-        if backgrounds is not None:
-            _check(set(backgrounds) == set(ids), "背景必须与全部相机编号一一对应")
-            for c in cfg["cameras"]:
-                bg = backgrounds[c["camera_id"]]
-                _check(isinstance(bg, np.ndarray) and bg.dtype == np.uint8
-                       and bg.shape == (c["height"], c["width"]), "背景须为同尺寸单通道 uint8")
-        self.cameras = [_Camera(c, None if backgrounds is None else backgrounds[c["camera_id"]])
-                        for c in cfg["cameras"]]
-        aircraft = cfg["aircraft"]
+    def __init__(self, aircraft, textures=None):
         self.texture_camera = None
         if any("texture" in f for f in aircraft["surfaces"]):
             _check("texture_camera" in aircraft, "缺少机体纹理相机参数")
@@ -486,6 +458,44 @@ class Engine:
         for faces in groups.values():
             _spread_dots(faces)
         self.xyz = np.array([m["xyz_b_m"] for m in self.markers])
+
+
+class Engine:
+    """公开标定、私有点位和流式帧接口。调用方负责将真值与公开数据隔离。"""
+
+    def __init__(self, cfg, backgrounds=None, textures=None):
+        cfg = deepcopy(cfg)
+        self.seed = _integer(cfg["seed"], 0)
+        self.count = _integer(cfg["frame_count"], 1)
+        for c in cfg["cameras"]:
+            if "timestamps_ns" in c:
+                times = c["timestamps_ns"]
+                _check(type(times) is list and len(times) == self.count
+                       and all(type(t) is int for t in times)
+                       and all(a < b for a, b in zip(times, times[1:])),
+                       "相机时间戳须为长度等于帧数的严格递增整数列表")
+        if any("timestamps_ns" not in c for c in cfg["cameras"]):
+            self.start = _integer(cfg["start_ns"])
+            self.period = _integer(cfg["period_ns"], 1)
+        self.motion = _Trajectory(cfg["trajectory"])
+        fields = ("camera_id", "width", "height", "K", "dist", "R_cw", "t_cw_m", "exposure_ns")
+        self.calibration = [{k: c[k] for k in fields} for c in cfg["cameras"]]
+        ids = [c["camera_id"] for c in self.calibration]
+        _check(len(set(ids)) == len(ids) >= 2 and all(isinstance(i, str) and i for i in ids),
+               "至少需要两台相机且名称唯一")
+        if backgrounds is not None:
+            _check(set(backgrounds) == set(ids), "背景必须与全部相机编号一一对应")
+            for c in cfg["cameras"]:
+                bg = backgrounds[c["camera_id"]]
+                _check(isinstance(bg, np.ndarray) and bg.dtype == np.uint8
+                       and bg.shape == (c["height"], c["width"]), "背景须为同尺寸单通道 uint8")
+        self.cameras = [_Camera(c, None if backgrounds is None else backgrounds[c["camera_id"]])
+                        for c in cfg["cameras"]]
+        aircraft = Aircraft(cfg["aircraft"], textures)
+        self.texture_camera = aircraft.texture_camera
+        self.faces = aircraft.faces
+        self.markers = aircraft.markers
+        self.xyz = aircraft.xyz
 
     def _truth(self, cam, t, center, dropped):
         R_wb, t_wb = center.R_wb, center.t_wb

@@ -73,6 +73,10 @@ dialog::backdrop{background:#0a1922c9}dialog .bar{padding:0 3px 12px}dialog img{
 .stage.only{background:#f6f8f7;box-shadow:inset 0 0 0 1px #c9d8d4}
 .stage.only:before{display:none}
 .figureHead button[hidden]{display:none}
+#inspect{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;margin:10px 0}
+#direction,#symbol{font:inherit;color:#153944;border:1px solid #9caeac;background:#f8fbfa;padding:5px 8px;border-radius:5px}
+#symbol[aria-pressed=true]{background:#c6eee5;color:#06514c;border-color:#08736a}
+#inspect[hidden],#symbol[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -96,6 +100,10 @@ dialog::backdrop{background:#0a1922c9}dialog .bar{padding:0 3px 12px}dialog img{
 <p class="eyebrow">AIRFRAME</p>
 <h2>实拍重建</h2>
 <div class="stats"><div><span>翼展 / m</span><b id="span"></b></div><div><span>机长 / m</span><b id="length"></b></div><div><span>黑点 / 个</span><b id="points"></b></div></div>
+<div id="inspect"><label for="direction">观察方向</label>
+<select id="direction">
+<option value="angle">立体视角</option><option value="up">俯视</option><option value="port">左侧</option><option value="starboard">右侧</option><option value="leftLow">左下方</option><option value="rightLow">右下方</option><option value="front">正前</option><option value="under">机腹</option><option value="free" disabled>自由视角</option>
+</select><button id="symbol" aria-pressed="false" hidden>放大点位</button></div>
 </section>
 <section><h2>相机光心 <span class="desc">　世界坐标 · m</span></h2>
 <table><thead><tr><th>机位</th><th>X</th><th>Y</th><th>Z</th></tr></thead><tbody id="positions"></tbody></table>
@@ -116,7 +124,7 @@ const norm=a=>Math.hypot(...a), dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 const dim=model&&sub(model.hi,model.lo), mid=model&&mul(add(model.hi,model.lo),.5);
 const center=model&&cams.reduce((p,c)=>add(p,c.center),[0,0,0]).map(x=>x/cams.length);
 const frame=()=>scenes[state.scene][state.i];
-const state={scene:0,i:0,site:false,dots:false,only:false,ortho:true,basis:null,pan:[0,0],scale:1,active:-1};
+const state={scene:0,i:0,site:false,dots:false,only:false,symbol:false,bearing:["angle","up"],ortho:true,basis:null,pan:[0,0],scale:1,active:-1};
 let timer=null,gl,prog,objects=[],pointBuffer,textures={},ready=false,bodyRadius=0;
 const I=[[1,0,0],[0,1,0],[0,0,1]], bodyR=[[0,1,0],[1,0,0],[0,0,-1]];
 const rotate=(M,v)=>M.map(r=>dot(r,v));
@@ -129,6 +137,8 @@ const vertex=`#version 300 es
 layout(location=0) in vec3 pos;
 layout(location=1) in vec2 texcoord;
 layout(location=2) in float gray;
+layout(location=3) in vec3 coverage;
+flat out vec3 rangeData;
 uniform mat3 orientation, camera;
 uniform vec3 shift, eye;
 uniform vec2 focal;
@@ -146,13 +156,15 @@ void main(){
  vec3 w=orientation*pos+shift;
  vec3 p=camera*(w-eye);
  gl_Position=clipPoint(p);
- gl_PointSize=pointSize;
+ gl_PointSize=pointSize;rangeData=coverage;
 
  uv=texcoord;local=pos;tone=gray;
 }`;
 const fragment=`#version 300 es
 precision highp float;
 uniform sampler2D photo;
+uniform highp sampler2D inkMap;
+flat in vec3 rangeData;
 uniform int kind;
 uniform mat3 texR,K;
 uniform vec3 texT;
@@ -163,6 +175,22 @@ in vec2 uv;
 in float tone;
 out vec4 color;
 void main(){
+ // 每个三角面只取与其相交的几何支持球，按插值后的机体坐标判断归属。
+ if(kind==5 || kind==6){
+   bool ink=false;
+   if(kind==6 || rangeData.z==0. || (rangeData.z>0.)==gl_FrontFacing){
+     int w=textureSize(inkMap,0).x;
+     int start=int(rangeData.x);
+     for(int j=0;j<int(rangeData.y);++j){
+       int i=start+j;
+       vec4 ball=texelFetch(inkMap,ivec2(i%w,i/w),0);
+       vec3 d=local-ball.xyz;
+       if(dot(d,d)<=ball.w*ball.w){ink=true;break;}
+     }
+   }
+   if(!ink && kind==6)discard;
+   color=ink?vec4(.025,.065,.075,1.):vec4(.96,.99,.99,1.);return;
+ }
  if(kind==3){
    float r=length(gl_PointCoord-vec2(.5));
    if(r>.49) discard;
@@ -217,7 +245,17 @@ async function init(){
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.generateMipmap(gl.TEXTURE_2D);
    textures[name]=tx;
  }
- for(const b of model.batches)objects.push({buf:buffer(b.data),n:b.data.length/6,tex:b.name,kind:b.name?(b.uv?2:1):0});
+ // 每一项记录球心和半径。按二维纹理行优先存放，不经过颜色转换或插值。
+ const total=model.ink.length,limit=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+ const width=Math.min(limit,total),height=Math.ceil(total/width);
+ if(!total||height>limit||total>2**24)throw Error("黑点覆盖范围数量超出显示限制。");
+ const balls=new Float32Array(4*width*height);
+ balls.set(model.ink.flat());gl.activeTexture(gl.TEXTURE1);
+ const inkMap=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,inkMap);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,width,height,0,gl.RGBA,gl.FLOAT,balls);
+ for(const p of [gl.TEXTURE_MAG_FILTER,gl.TEXTURE_MIN_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.NEAREST);
+ gl.uniform1i(loc("inkMap"),1);gl.activeTexture(gl.TEXTURE0);
+ for(const b of model.batches)objects.push({buf:buffer(b.data),coverage:buffer(b.coverage),n:b.data.length/6,tex:b.name,kind:b.name?(b.uv?2:1):0});
  pointBuffer=buffer(model.dots.flat());bodyRadius=radiusOf(model);ready=true;draw()
 }
 
@@ -229,6 +267,7 @@ function standard(a,e){
 function turn(x,y,z){
  const angle=Math.hypot(x,y,z);
  if(!angle)return;
+ if(!state.site)$("direction").value="free";
  const [a,b,c]=[x/angle,y/angle,z/angle],co=Math.cos(angle),si=Math.sin(angle),h=1-co;
  const r=[[co+h*a*a,h*a*b-si*c,h*a*c+si*b],
           [h*a*b+si*c,co+h*b*b,h*b*c-si*a],
@@ -328,8 +367,13 @@ function radiusOf(mesh){
  return r
 }
 
+const bearings={angle:[-.32,1.08],up:[0,Math.PI/2],port:[-Math.PI/2,0],starboard:[Math.PI/2,0],
+ leftLow:[-Math.PI/2,-.54],rightLow:[Math.PI/2,-.54],front:[Math.PI,0],under:[Math.PI,-Math.PI/2]};
 function reset(){
- if(state.site)home(.76,.68);else if(state.dots)home(0,Math.PI/2);else home(-.32,1.08)
+ if(state.site){home(.76,.68);return}
+ const value=state.bearing[Number(state.dots)];
+ $("direction").value=value;
+ home(...bearings[value])
 }
 function viewpoint(w,h){
  const basisR=state.site?frame().R:bodyR,offset=state.site?frame().t:mul(rotate(bodyR,mid),-1);
@@ -387,14 +431,15 @@ function draw(){
  gl.uniform2fv(loc("pan"),state.pan);gl.uniform1f(loc("centerDepth"),v.near);
  gl.uniform1f(loc("orthoDepth"),v.flat?v.depthScale:0);
  gl.uniform1f(loc("pointSize"),0);
- if(!state.dots||!state.only)for(const b of objects){
+ if(!state.dots||!state.only||!state.symbol)for(const b of objects){
+  gl.bindBuffer(gl.ARRAY_BUFFER,b.coverage);gl.enableVertexAttribArray(3);gl.vertexAttribPointer(3,3,gl.FLOAT,false,12,0);
   gl.bindBuffer(gl.ARRAY_BUFFER,b.buf);
-  gl.uniform1i(loc("kind"),state.dots?4:b.kind);if(b.tex)gl.bindTexture(gl.TEXTURE_2D,textures[b.tex]);
+  gl.uniform1i(loc("kind"),state.dots?(state.symbol?4:state.only?6:5):b.kind);if(b.tex)gl.bindTexture(gl.TEXTURE_2D,textures[b.tex]);
   for(const [i,n,k] of [[0,3,0],[1,2,12],[2,1,20]]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,n,gl.FLOAT,false,24,k)}
   gl.drawArrays(gl.TRIANGLES,0,b.n)
  }
- if(state.dots){
-  gl.enableVertexAttribArray(0);gl.disableVertexAttribArray(1);gl.disableVertexAttribArray(2);gl.bindBuffer(gl.ARRAY_BUFFER,pointBuffer);
+ if(state.dots&&state.symbol){
+  gl.disableVertexAttribArray(3);gl.enableVertexAttribArray(0);gl.disableVertexAttribArray(1);gl.disableVertexAttribArray(2);gl.bindBuffer(gl.ARRAY_BUFFER,pointBuffer);
   gl.vertexAttribPointer(0,3,gl.FLOAT,false,12,0);gl.uniform1i(loc("kind"),3);
   const visible=exposed(v);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(visible.flat()),gl.DYNAMIC_DRAW);
@@ -511,23 +556,26 @@ function setup(){
    else{timer=setInterval(()=>shift(1),430);$("play").textContent="Ⅱ";$("play").setAttribute("aria-label","暂停")}
  };
  document.addEventListener("keydown",e=>{
-   if(e.target===$("tick")||e.target===canvas)return;
+   if(e.target===$("tick")||e.target===$("direction")||e.target===canvas)return;
    if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();stop();shift(e.key==="ArrowLeft"?-1:1)}
  });
  const layers=["body","site","dots"];
  function layerSettings(){
+  $("inspect").hidden=state.site;$("symbol").hidden=!state.dots;setOn("symbol",state.symbol);
   $("only").hidden=!state.dots;setOn("only",state.only);
   const stage=canvas.closest(".stage");
   stage.classList.toggle("points",state.dots);
   stage.classList.toggle("only",state.dots&&state.only);
   $("hint").textContent=state.site?"世界坐标 · 网格间距 0.5 m　｜　拖动旋转":state.dots?
-    (state.only?"全部已登记点位 · 含被遮挡的点":"黑点位置 · 背面由机身遮挡"):"自由旋转 · 滚轮缩放 · 双击复位"
+    (state.only?"全部黑点 · 含机体背面的点":"按几何半径显示 · 背面由机身遮挡"):"自由旋转 · 滚轮缩放 · 双击复位"
  }
  for(const name of layers)$(name).onclick=()=>{
   state.site=name==="site";state.dots=name==="dots";
   for(const key of layers)setOn(key,name===key);
   layerSettings();projectionMode();reset()
  };
+ $("direction").onchange=()=>{state.bearing[Number(state.dots)]=$("direction").value;reset()};
+ $("symbol").onclick=()=>{state.symbol=!state.symbol;layerSettings();draw()};
  $("only").onclick=()=>{state.only=!state.only;layerSettings();draw()};
  $("reset").onclick=reset;
  function projectionMode(){

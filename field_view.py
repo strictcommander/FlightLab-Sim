@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from engine import _inverse_brown, _Trajectory
+from engine import Aircraft, _inverse_brown, _Trajectory
 from integrity import require
 
 
@@ -34,19 +34,25 @@ def _cameras(calibration):
 
 def _model(aircraft, textures):
     require(not aircraft["symmetric"] and "texture_camera" in aircraft, "场景浏览需要逐点登记的实拍贴图模型")
-    batch = {}
+    # 与原图共用同一批跨三角面覆盖范围。浏览器按机体坐标计算表面墨迹。
+    body = Aircraft(aircraft, textures)
+    batch, ranges, coverage = {}, {}, []
     for f in aircraft["surfaces"]:
         require(len(f["vertices_m"]) == 3, "场景浏览只支持三角网格")
         key = (f.get("texture"), "uv_px" in f)
         target = batch.setdefault(key, [])
+        face = body.faces[f["name"]]
+        side = {"both": 0, "positive": 1, "negative": -1}[face.paint]
+        ranges.setdefault(key, []).extend([len(coverage), len(face.dots), side] * 3)
+        coverage.extend([*center, radius] for _, center, radius in face.dots)
         for p, uv in zip(f["vertices_m"], f.get("uv_px", [[0, 0]]*3), strict=True):
             target.extend([*p, *uv, f["dn"]/255])
     points = np.array([m["xyz_b_m"] for m in aircraft["markers"]])
     bounds = np.vstack([s["vertices_m"] for s in aircraft["surfaces"]])
-    return dict(batches=[dict(name=k[0], uv=k[1], data=np.round(v, 8).tolist())
+    return dict(batches=[dict(name=k[0], uv=k[1], coverage=ranges[k], data=np.round(v, 8).tolist())
                          for k, v in batch.items()], reference=aircraft["texture_camera"],
                 textures={k: _image(a, ".png", [cv2.IMWRITE_PNG_COMPRESSION, 3]) for k, a in textures.items()},
-                dots=points.tolist(), lo=bounds.min(0).tolist(), hi=bounds.max(0).tolist())
+                dots=points.tolist(), ink=coverage, lo=bounds.min(0).tolist(), hi=bounds.max(0).tolist())
 
 def _read_scene(root, first, schema, load, load_images):
     require(root.is_dir(), "找不到采集目录")
