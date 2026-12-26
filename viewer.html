@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>FlightLab · 原图对照</title>
+<style>
+:root{color-scheme:light;--paper:#eef3f7;--ink:#152e45;--steel:#45627a;--sea:#06686b;--gold:#ffd269}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1160px,94%);margin:auto;padding:clamp(18px,4vh,52px) 0}
+header,.tools,.playback,.read,figcaption,.side{display:flex;align-items:center;gap:12px}
+header,.tools,figcaption,.side{justify-content:space-between}
+header{margin-bottom:22px;flex-wrap:wrap}
+h1{font-size:clamp(20px,2.5vw,30px);line-height:1.2;margin:0;display:flex;align-items:center;gap:14px}
+h1 svg{width:44px;fill:var(--sea)}
+h1 b{font-size:.68em;color:var(--steel);font-weight:500;border-left:1px solid #a7bbc9;padding-left:14px}
+button,input{font:inherit;cursor:pointer;accent-color:var(--sea)}
+button{background:transparent;color:inherit;border:1px solid #92aabc;border-radius:5px;padding:7px 15px;min-height:40px}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #ea8e00;outline-offset:3px}
+button:disabled{opacity:.48;cursor:default}
+button:enabled:hover{border-color:var(--sea);box-shadow:inset 0 0 0 1px var(--sea)}
+button[aria-pressed=true],#play{background:var(--sea);border-color:var(--sea);color:white}
+#cams{display:flex;gap:6px;flex-wrap:wrap}
+.tools{margin:12px 0;flex-wrap:wrap}
+#stamp,header span,.read{color:var(--steel);font-size:14px}
+.deck{background:var(--ink);padding:12px 18px 16px;border-radius:9px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+figure{margin:0;min-width:0;color:#fff}
+figcaption{margin-bottom:10px;flex-wrap:wrap;gap:4px;font-weight:600}
+figcaption span,.side{font-size:14px;color:#ccdbeb;font-weight:400}
+.stage{position:relative;overflow:hidden;background:#233e56}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair;touch-action:pan-y}
+.missing{position:absolute;inset:0;display:grid;place-items:center;background:repeating-linear-gradient(-45deg,#233e56 0 8px,#29455c 8px 16px);color:#fff;font-size:22px}
+[hidden]{display:none!important}
+.side{margin-top:8px;min-height:22px}
+output{color:var(--gold)}
+.playback{margin:24px 0 12px;flex-wrap:wrap}
+#step{flex:1;min-width:125px;height:28px}
+#play{min-width:85px}
+.read{justify-content:space-between;flex-wrap:wrap;gap:6px}
+#position{font-weight:600;min-width:86px;text-align:center}
+@media(max-width:720px){main{width:94%}.deck{grid-template-columns:1fr;gap:16px;padding:12px}
+header{margin-bottom:12px;gap:8px}.playback{gap:7px;margin:14px 0 6px}#step{flex-basis:100%;order:-1}
+button{padding:5px 11px}h1 svg{width:34px}#position{margin-left:auto}.stage{max-width:100%;margin:auto}
+#cams{gap:5px}#cams button{font-size:14px}.side{font-size:13px}.read{font-size:13px}}
+</style>
+<main>
+<header><h1><svg viewBox="0 0 56 35" aria-hidden="true"><path d="M28 1 55 22 37 19 31 15 31 25 38 31 38 34 28 31 18 34 18 31 25 25 25 15 19 19 1 22Z"/></svg>FlightLab<b>原图对照</b></h1><span id="summary"></span></header>
+<div class="tools"><nav id="cams" aria-label="机位"></nav><span id="stamp"></span></div>
+<div class="deck">
+<figure><figcaption>无噪声<span></span></figcaption><div class="stage"><canvas aria-label="无噪声原图"></canvas><div class="missing" hidden>丢帧</div></div><div class="side"><span></span><output></output></div></figure>
+<figure><figcaption>加入扰动<span></span></figcaption><div class="stage"><canvas aria-label="扰动原图"></canvas><div class="missing" hidden>丢帧</div></div><div class="side"><span></span><output></output></div></figure>
+</div>
+<div class="playback"><button id="play">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button>
+<input id="step" aria-label="帧号" type="range" min="0" value="0"><strong id="position"></strong></div>
+<div class="read"><span id="cursor">指向原图，可对照同一像素的灰度。</span><span>回放每秒 2 帧，左右方向键逐帧查看。</span></div>
+</main>
+<script id="data" type="application/json">__PUBLIC_FRAMES__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data=JSON.parse($("data").textContent);
+const panels=Array.from(document.querySelectorAll("figure"));
+const fields=panels.map(panel=>{
+  const canvas=panel.querySelector("canvas");
+  return {canvas, ctx:canvas.getContext("2d",{willReadFrequently:true}),
+    exposure:panel.querySelector("figcaption span"), caption:panel.querySelector(".side span"),
+    missing:panel.querySelector(".missing"), value:panel.querySelector("output")};
+});
+let camera=0, frame=0, timer=null, revision=0;
+const idle=$("cursor").textContent;
+function stop(){
+  clearInterval(timer);timer=null;
+  $("play").textContent="播放";
+}
+function resetProbe(){
+  $("cursor").textContent=idle;
+  for(const panel of fields) panel.value.textContent="";
+}
+function paint(){
+  const rev=++revision;
+  resetProbe();
+  const shot=data[camera], row=shot.frames[frame], n=shot.frames.length;
+  $("summary").textContent=data.length+" 台相机，"+n+" 个采集时刻";
+  $("stamp").textContent="名义曝光中点 "+row.ns+" ns";
+  $("position").textContent="帧 "+frame+" / "+(n-1);
+  $("step").value=frame;$("step").max=n-1;
+  $("prev").disabled=frame===0;$("next").disabled=frame===n-1;
+  Array.from($("cams").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===camera)));
+  fields.forEach(({canvas,ctx,exposure,caption,missing},i)=>{
+    canvas.width=shot.width;canvas.height=shot.height;
+    const png=row.png[i];
+    missing.hidden=png!==null;
+    caption.textContent=png===null?"无图像":shot.width+" × "+shot.height+" px";
+    exposure.textContent="曝光 "+(shot.exposure[i]/1e6)+" ms";
+    if(png===null)return;
+    const image=new Image();
+    image.onload=()=>{if(revision===rev) ctx.drawImage(image,0,0)};
+    image.onerror=()=>{if(revision===rev){stop();caption.textContent="图像读取失败"}};
+    image.src="data:image/png;base64,"+png;
+  });
+}
+function select(f){
+  stop();frame=Math.min(data[camera].frames.length-1,Math.max(f,0));paint();
+}
+data.forEach((s,i)=>{
+  const button=document.createElement("button");
+  button.textContent=s.id;
+  button.onclick=()=>{camera=i;select(frame)};
+  $("cams").append(button);
+});
+$("step").oninput=e=>select(+e.target.value);
+$("prev").onclick=()=>select(frame-1);
+$("next").onclick=()=>select(frame+1);
+$("play").onclick=()=>{
+  if(timer!==null){stop();return}
+  $("play").textContent="暂停";
+  timer=setInterval(()=>{frame=(frame+1)%data[camera].frames.length;paint()},500);
+};
+document.addEventListener("keydown",e=>{
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+    e.preventDefault();select(frame+(e.key==="ArrowRight"?1:-1));
+  }
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stop()});
+for(const {canvas} of fields){
+  canvas.onpointerleave=resetProbe;
+  canvas.onpointermove=e=>{
+    const rect=canvas.getBoundingClientRect();
+    const x=Math.floor((e.clientX-rect.left)*canvas.width/rect.width);
+    const y=Math.floor((e.clientY-rect.top)*canvas.height/rect.height);
+    if(x<0||y<0||x>=canvas.width||y>=canvas.height){resetProbe();return}
+    $("cursor").textContent="像素 ("+x+", "+y+")";
+    for(const p of fields){
+      const rgba=p.ctx.getImageData(x,y,1,1).data;
+      p.value.textContent=p.missing.hidden && rgba[3]?"灰度 "+rgba[0]:"";
+    }
+  };
+}
+paint();
+</script></html>
