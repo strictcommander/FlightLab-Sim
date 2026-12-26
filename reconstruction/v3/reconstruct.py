@@ -85,9 +85,10 @@ def algorithm(stage):
             "sightlines.py", group["model"], group["geometry"], group["release"] / "identity.npz"], 1, 2400)
     full["trajectory"] = stage("full", "full_trajectory", [
         "trajectory_view.py", full["model"], full["release"] / "identity.npz", bg], 1, 1600)
+    comparisons = stage("eval", "held_views", ["held_view.py", independent], 1, 1150)
     return dict(manifest=split / "split" / "manifest.json", training=blind,
                 held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full,
-                temporal_training=four, temporal_validation=independent)
+                temporal_training=four, temporal_validation=independent, comparisons=comparisons)
 
 
 class StopAfterStage(Exception):
