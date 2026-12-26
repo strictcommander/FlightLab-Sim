@@ -54,7 +54,7 @@ def _describe(view, xyz):
             raise ValueError('重投影非有限')
     pair = front & np.isfinite(obs).all(axis=1)
     residual = np.linalg.norm(pred[pair]-obs[pair], axis=1)
-    return dict(name=str(view['name']), w=w, h=h, pred=pred, obs=obs,
+    return dict(name=str(view['name']), w=w, h=h, pred=pred, obs=obs, camera_axes=r*[ [1.], [-1.], [-1.] ],
                 valid=int(pair.sum()), median=float(np.median(residual)) if len(residual) else None)
 
 
@@ -64,7 +64,7 @@ def _payload(file, key, data):
     file.write('</script>\n')
 
 
-def build(out, mesh_path, xyz, ids, views, meta):
+def build(out, mesh_path, xyz, ids, views, meta, depth_points):
     """写入新建的 viewer.html 或指定的 HTML 文件，返回绝对路径。
 
     机体坐标与长度沿用输入相对尺度。每个视图的 uv 应和 ids 等长同序。
@@ -94,13 +94,23 @@ def build(out, mesh_path, xyz, ids, views, meta):
     if target.exists():
         raise FileExistsError(target)
     # 网格和黑点先共同平移、等比缩放再绘制，避免大坐标浮点误差。
-    all_points = np.vstack((v, xyz))
+    d = np.asarray(depth_points, float)
+    if d.ndim != 2 or d.shape[1] != 3 or not np.isfinite(d).all():
+        raise ValueError('测深点无效')
+    all_points = np.vstack((v, xyz, d))
     origin = (all_points.min(axis=0)+all_points.max(axis=0))*.5
     radius = float(np.max(np.linalg.norm(all_points-origin, axis=1)))
     if radius <= 0:
         raise ValueError('三维范围退化')
     desc = [_describe(view, xyz) for view in views]
-    model = dict(ids=[str(i) for i in ids], xyz=xyz, points=(xyz-origin)/radius, views=desc,
+    # 从本次重建的几何主轴确定查看方向，只用于显示，不参与拟合或点位计算。
+    _,vectors = np.linalg.eigh(np.cov(v.T))
+    axes=vectors[:,::-1].T.copy()
+    for row in axes[:2]:
+        if row[np.argmax(abs(row))]<0:
+            row*=-1
+    axes[2]=np.cross(axes[0],axes[1])
+    model = dict(depth=(d-origin)/radius,primary=axes,ids=[str(i) for i in ids], xyz=xyz, points=(xyz-origin)/radius, views=desc,
                  face_count=len(f), only_envelope=int((q == 0).sum()), full_stereo=int((q == 1).sum()),
                  meta=meta)
     encoded = _json(model)
@@ -178,18 +188,18 @@ dialog p{font-size:13px;margin-top:12px;color:#c1cfdb}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}.toolbar{min-height:auto}.view{min-height:min(64svh,520px)}select{max-width:42vw}.title{gap:6px}h1{font-size:17px}}
 </style></head>
 <body><div id="stage">
-<header><div class="title"><h1>机体三维重建</h1><span id="count" class="summary"></span></div>
+<header><div class="title"><h1>飞机重建 · v2</h1><span id="count" class="summary"></span></div>
 <div class="line"><span class="hint">机体系 · 相对尺度</span><button id="details">证据与说明</button></div></header>
 <main>
 <section><div class="toolbar"><h2>三维视图</h2>
 <div class="group"><button id="surface" aria-pressed="true">表面</button><button id="markers" aria-pressed="true">黑点</button>
-<select id="direction" aria-label="投影方向"><option value="start">初始方向</option><option value="xy">XY 平面</option><option value="xz">XZ 平面</option><option value="yz">YZ 平面</option><option value="free" disabled>自由旋转</option></select>
-<button id="home">复位</button></div></div>
+<select id="direction" aria-label="投影方向"><option value="start">立体</option><option value="front">主平面</option><option value="back">反面</option><option value="side">侧面</option><option value="cam">跟随原片方向</option><option value="xy">XY 平面</option><option value="xz">XZ 平面</option><option value="yz">YZ 平面</option><option value="free" disabled>自由旋转</option></select>
+<button id="stereo" aria-pressed="false" title="显示全部多视图测深位置，包括背面">独立测深</button><button id="home">复位</button></div></div>
 <div class="view" id="space" aria-label="三维视图，拖动旋转，滚轮缩放">
 <canvas id="mesh"></canvas><canvas id="dots"></canvas>
 <span class="note">拖动旋转 · 滚轮缩放 · Shift 拖动平移</span><span id="evidence" class="tip"></span>
 </div>
-<div class="legend"><div class="line"><span><i></i>仅轮廓包络</span><span><i style="background:#47c6ba"></i>多视图纹理支持</span></div><span>黑点透视显示，含背面</span></div>
+<div class="legend"><div class="line"><span><i></i>仅轮廓包络</span><span><i style="background:#47c6ba"></i>多视图纹理支持</span></div><span>黑点含背面 · 关闭表面可单看黑点</span></div>
 </section>
 <section><div class="toolbar"><h2>原片对照</h2><div class="group">
 <button id="prev" aria-label="前一张">‹</button><select id="frame" aria-label="选择画面"></select><button id="next" aria-label="后一张">›</button>
@@ -204,8 +214,9 @@ dialog p{font-size:13px;margin-top:12px;color:#c1cfdb}
 <dialog id="info"><div class="line" style="justify-content:space-between"><h2>重建证据</h2><button id="close">关闭</button></div>
 <table><tbody id="summary"></tbody></table>
 <p>三维位置和长度使用相对单位。方向标取自同一重建机体系，不指定哪根轴指向机头。</p>
-<p>青色深浅表示一个三角面中获得三视图纹理支持的顶点比例。灰色面只表示轮廓交集的外包络，无法据此确认背面、凹陷或被遮挡处的真实形状。</p>
-<p>观测缺失时不会补点。预测是所选相机对重建点的投影，可能受到遮挡。像素中心从左上角 (0, 0) 起算，向右和向下为正。图像压缩不参与坐标或误差计算。</p>
+<p>金色小点是多视图独立测深的空间位置。测深点与黑点都透视显示，包含背面。青色深浅表示一个三角面中获得三视图纹理支持的顶点比例。灰色面只表示轮廓交集的外包络，无法据此确认背面、凹陷或被遮挡处的真实形状。</p>
+<p>主平面由三维网格的分布自动确定。跟随原片方向时，左边采用同一方向的正交视图，右边保留相机透视和畸变。</p>
+<p>对照模式只显示该画面有实测位置的点。切换到预测可查看所有落在图内的位置。观测缺失时不会补点。预测是所选相机对重建点的投影，可能受到遮挡。像素中心从左上角 (0, 0) 起算，向右和向下为正。图像压缩不参与坐标或误差计算。</p>
 <p>单击两侧的点可以联动选择，单击空白处取消选择。双击任一视图复位。页面内嵌全部显示数据，不需要联网。</p>
 </dialog>
 <div id="failure" hidden role="alert"></div>
@@ -229,7 +240,7 @@ function addRow(k,v){
  value.textContent=v===null?'缺少数据':typeof v==='object'?JSON.stringify(v):String(v);
  row.append(key,value);$('summary').append(row);
 }
-$('count').textContent=number(ids.length)+' 个黑点  ·  '+number(model.face_count)+' 个三角面  ·  '+views.length+' 幅画面';
+$('count').textContent=number(ids.length)+' 个获支持黑点  ·  '+number(model.face_count)+' 个三角面  ·  '+views.length+' 幅画面';
 $('evidence').textContent=model.only_envelope===model.face_count?'没有三视图纹理证据':'灰色部分缺少纹理深度证据';
 addRow('仅轮廓包络',number(model.only_envelope)+' 面');
 addRow('部分顶点有纹理证据',number(model.face_count-model.only_envelope-model.full_stereo)+' 面');
@@ -241,7 +252,7 @@ $('inspect').add(new Option(ids.length?'全部黑点':'没有可用黑点','-1')
 ids.forEach((id,i)=>$('inspect').add(new Option('#'+id,String(i))));
 $('inspect').disabled=!ids.length;
 views.forEach((v,i)=>$('frame').add(new Option((i+1)+' / '+views.length+'  '+v.name,String(i))));
-let frame=0,selected=-1,image=null,mode='both',meshOn=true,dotsOn=true;
+let frame=0,selected=-1,image=null,mode='both',meshOn=true,dotsOn=true,depthOn=false;
 let markerHits=[],photoHits=[];
 
 function decode(key,Type){
@@ -320,9 +331,10 @@ function rotate(dx,dy){
  spin(0,2,dx);spin(2,1,dy);
 }
 function reset3d(key='start'){
- const axes={xy:[[1,0,0],[0,1,0],[0,0,1]],xz:[[1,0,0],[0,0,1],[0,-1,0]],yz:[[0,1,0],[0,0,1],[1,0,0]]};
- Object.assign(modelView,{x:0,y:0,z:1,r:axes[key==='start'?'xy':key]});
- if(key==='start')rotate(-.52,.55);
+ const [u,v,n]=model.primary,neg=a=>a.map(x=>-x);
+ const axes={start:[u,v,n],front:[u,v,n],back:[u,neg(v),neg(n)],side:[u,n,neg(v)],cam:views[frame].camera_axes,xy:[[1,0,0],[0,1,0],[0,0,1]],xz:[[1,0,0],[0,0,1],[0,-1,0]],yz:[[0,1,0],[0,0,1],[1,0,0]]};
+ Object.assign(modelView,{x:0,y:0,z:1,r:axes[key].map(a=>a.slice())});
+ if(key==='start')rotate(-.32,.65);
  $('direction').value=key;requestDraw();
 }
 function resetPhoto(){Object.assign(photoView,{x:0,y:0,z:1});requestDraw();}
@@ -348,13 +360,22 @@ function draw3d(){
  sizeCanvas($('mesh'),w,h);sizeCanvas($('dots'),w,h,c);
  renderMesh(w,h,k,m);
  markerHits=[];
+ if(depthOn){
+  c.fillStyle='#ffbe56';
+  const size=Math.max(1.6,Math.min(4,k*.007));
+  for(const p of model.depth){
+   const x=w/2+m.x+k*dot(m.r[0],p),y=h/2+m.y-k*dot(m.r[1],p);
+   c.fillRect(x-size/2,y-size/2,size,size);
+  }
+ }
  if(dotsOn){
   points.forEach((p,i)=>{
    const x=w/2+m.x+k*dot(m.r[0],p),y=h/2+m.y-k*dot(m.r[1],p);
    if(x>=-9&&x<=w+9&&y>=-9&&y<=h+9)markerHits.push([x,y,i,dot(m.r[2],p)]);
   });
   markerHits.sort((a,b)=>a[3]-b[3]);
-  for(const [x,y,i] of markerHits)ring(c,x,y,4.3,'#eaf8ff',1.5,'#060b11');
+  const radius=Math.min(5,Math.max(1.8,k*.011));
+  for(const [x,y,i] of markerHits)ring(c,x,y,radius,'#eaf8ff',1.05,'#060b11');
   for(const [x,y,i] of markerHits)if(i===selected){
    ring(c,x,y,8,'#ffca78',2.5);tag(c,x,y,'#'+ids[i],w,h);
   }
@@ -394,7 +415,7 @@ function drawPhoto(){
  c.save();c.beginPath();c.rect(x,y,k*f.w,k*f.h);c.clip();
  function mark(i){
   const a=f.pred[i],b=f.obs[i],pred=mode!=='obs'&&inFrame(a,f),obs=mode!=='pred'&&inFrame(b,f);
-  if(!pred&&!obs)return;
+  if((!pred&&!obs)||(mode==='both'&&!obs&&selected!==i))return;
   c.globalAlpha=selected<0||selected===i?1:.42;
   if(pred&&obs){
    const [x1,y1]=xy(a),[x2,y2]=xy(b);
@@ -402,7 +423,7 @@ function drawPhoto(){
   }
   if(pred){
    const [u,v]=xy(a);photoHits.push([u,v,i]);
-   ring(c,u,v,6,'#071921',3.7);ring(c,u,v,6,'#57f9ee',1.8);
+   const size=Math.max(3,Math.min(7,8*k));ring(c,u,v,size,'#071921',2.8);ring(c,u,v,size,'#57f9ee',1.3);
   }
   if(obs){
    const [u,v]=xy(b);photoHits.push([u,v,i]);
@@ -446,7 +467,7 @@ function requestDraw(){
  requestAnimationFrame(()=>{scheduled=false;draw3d();drawPhoto();readout();});
 }
 function loadFrame(index){
- frame=index;image=null;$('frame').value=String(index);$('frame').title=views[index].name;
+ frame=index;image=null;if($('direction').value==='cam')reset3d('cam');$('frame').value=String(index);$('frame').title=views[index].name;
  $('prev').disabled=frame===0;$('next').disabled=frame===views.length-1;
  resetPhoto();
  const next=new Image();
@@ -522,6 +543,8 @@ $('inspect').onchange=e=>choose(Number(e.target.value));
 $('direction').onchange=e=>reset3d(e.target.value);
 $('home').onclick=()=>reset3d();$('fit').onclick=resetPhoto;
 $('surface').onclick=()=>{meshOn=!meshOn;$('surface').setAttribute('aria-pressed',String(meshOn));requestDraw();};
+$('stereo').disabled=model.depth.length===0;
+$('stereo').onclick=()=>{depthOn=!depthOn;$('stereo').setAttribute('aria-pressed',String(depthOn));requestDraw();};
 $('markers').onclick=()=>{dotsOn=!dotsOn;$('markers').setAttribute('aria-pressed',String(dotsOn));requestDraw();};
 const modes=$('modes').querySelectorAll('button');
 for(const button of modes)button.onclick=()=>{

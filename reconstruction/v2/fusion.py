@@ -128,6 +128,36 @@ def read_views(root):
     return views
 
 
+def motion_evidence(path,root,out,phase):
+    from material import classify
+    before=time.monotonic()
+    m=manifest()
+    r,x,p,q,ref,anchor=load_map(path)
+    items=json.loads((Path(root)/'views.json').read_text())
+    def one(v):
+        i,c=int(v['i']),int(v['c'])
+        g=image(c,i,m)
+        original=cv2.imread(str(Path(root)/(v['name']+'.png')),0)
+        mask,stats=classify(c,i,original,r,p,m,g,full=phase=='full')
+        atomic_png(out/(v['name']+'.png'),mask)
+        v['motion']=stats
+        v['fg']=int(np.sum(mask==255));v['unknown']=int(np.sum(mask==127))
+        v['touches']=bool(np.any(mask[[0,-1],:]==255) or np.any(mask[:,[0,-1]]==255))
+        v['complete']=v['complete'] and not v['touches']
+        pred,z=rig_project(r,x@p[i][0].T+p[i][1],c)
+        pos=np.rint(pred).astype(int)
+        h,w=g.shape
+        inside=pos[(pos[:,0]>=0)&(pos[:,0]<w)&(pos[:,1]>=0)&(pos[:,1]<h)&(z>0)]
+        val=mask[inside[:,1],inside[:,0]]
+        v['conflicts']=int(np.sum(val==0));v['verified']=int(np.sum(val==255))
+        return v
+    with ThreadPoolExecutor(max_workers=workers()) as pool:
+        result=list(pool.map(one,items))
+    write_json(out/'views.json',result)
+    print('运动证据',len(result),'增加',sum(v['motion']['added'] for v in result),
+          '冲突',sum(v['motion']['rejected'] for v in result),'用时',round(time.monotonic()-before,1))
+
+
 def calibrate_votes(views,r,x,p,q):
     # 在其他时刻、不同相机重复出现的点，是该刚体已知的空间样本。
     # 比较其在图中得到的材料支持和整个变化区域中同样事件的频率。
@@ -172,6 +202,8 @@ if __name__=='__main__':
     command=sys.argv[1]
     if command=='masks':
         masks(*sys.argv[2:5],out,int(sys.argv[5]))
+    elif command=='motion':
+        motion_evidence(*sys.argv[2:4],out,os.environ['PHASE'])
     elif command=='surface':
         fuse(*sys.argv[2:4],out,int(sys.argv[4]))
     else:
