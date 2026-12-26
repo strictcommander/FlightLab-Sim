@@ -241,6 +241,17 @@ def _spread_dots(faces):
             face.dots.append(dots[j])
 
 
+def _triangle_uv(uv, lengths, distance):
+    """用三个子三角形的面积插值，原图和视频使用相同的边界定义。"""
+    # 边 0、1、2 的对角分别是顶点 2、0、1。非负面积给出凸组合，边界也在纹理范围内。
+    c, a, b = (np.abs(distance)*lengths).T
+    ab = a+b
+    # 先算边上坐标，再插到对顶点。位于第三顶点时，整条对边的权重为零。
+    t = np.divide(b, ab, out=np.zeros_like(b), where=ab > 0)
+    edge = uv[..., 0, :]+t[:, None]*(uv[..., 1, :]-uv[..., 0, :])
+    return edge+(c/(ab+c))[:, None]*(uv[..., 2, :]-edge)
+
+
 class _Face:
     """双面不透明凸平面，黑点是平面内的圆形涂层。"""
 
@@ -273,10 +284,8 @@ class _Face:
             uv = _array(cfg["uv_px"], (3, 2))
             h, w = camera.images[self.texture].shape
             _check(((uv >= 0) & (uv <= [w-1, h-1])).all(), "三角面纹理顶点越界")
-            # 在机体系中求仿射纹理梯度。逐条相机射线求三维交点后再插值。
-            plane = np.stack([self.v[1]-self.v[0], self.v[2]-self.v[0], self.normal])
-            grad = np.linalg.solve(plane, np.vstack([uv[1:]-uv[0], np.zeros(2)]))
-            self.uv = (uv[0], grad, camera)
+            # 边 i 对应顶点 (i+2)%3。边长与交点到边的距离相乘即两倍子三角形面积。
+            self.uv = (uv, lengths, camera)
         self.dots = []
 
     def place(self, index, p, radius):
@@ -331,7 +340,8 @@ class _Face:
         d = num / denom[front]
         ids, direction = ids[front], direction[front]
         p = origin + d[:, None]*direction
-        keep = (d < depth[ids]) & (p @ self.inward.T >= self.border - 1e-12).all(axis=1)
+        edge_distance = p @ self.inward.T - self.border
+        keep = (d < depth[ids]) & (edge_distance >= -1e-12).all(axis=1)
         ids, p = ids[keep], p[keep]
         depth[ids], dn[ids], owner[ids] = d[keep], self.dn, -1
         if tex is not None:
@@ -344,9 +354,9 @@ class _Face:
                 if self.uv is None:
                     tex[ids] = self.texture
                 else:
-                    start, gradient, camera = self.uv
-                    u, v = (start + (p-self.v[0]) @ gradient).T
-                    dn[ids] = camera.bilinear(self.texture, u, v)
+                    uv, lengths, camera = self.uv
+                    coords = _triangle_uv(uv, lengths, edge_distance[keep])
+                    dn[ids] = camera.bilinear(self.texture, *coords.T)
             if support:
                 self.mark_texture(p, ids, owner)
             return
@@ -397,7 +407,7 @@ class _View:
                 ids = np.flatnonzero(tex == key)
                 p = self.origin + depth[ids, None]*(rays[ids] @ self.R)
                 dn[ids] = self.camera.sample(key, p)
-        return owner
+        return owner, depth
 
 
 def _record_runs(points, support, left, top):
@@ -516,7 +526,10 @@ class Engine:
             x, y, _ = _inverse_brown(xd, yd, cam.dist)
             _check(np.max(np.abs(np.column_stack((x, y))-centers[in_view, :2])) < 1e-10,
                    "畸变投影存在多值，点中心与渲染射线不一致")
-        owner = center.trace(centers, center.faces)
+        owner, depth = center.trace(centers, center.faces)
+        # 同一黑点可能跨过曲面的棱线。先碰到它的近侧边缘时，墨迹仍可见，圆心却在背后。
+        # 对照圆心的相机深度和第一交点，几何精度沿用放置圆心时的 10⁻¹⁰ 米。
+        on_surface = np.abs(depth - p[:, 2]) <= 1e-10
         lit = cam.light(uv[:, 0], uv[:, 1]) > 0
         points = []
         for i, (u, v) in enumerate(uv):
@@ -527,7 +540,7 @@ class Engine:
                 reason = "behind_camera"
             elif not inside:
                 reason = "outside"
-            elif owner[i] != i:
+            elif owner[i] != i or not on_surface[i]:
                 reason = "self_occluded"
             elif cam.blocked(u, v):
                 reason = "occluded"
@@ -571,7 +584,7 @@ class Engine:
                 remaining = count
                 for view, faces, weight in jobs[i]:
                     dn = block.flatten()
-                    owner = view.trace(rays, faces, dn, support=view is center)
+                    owner = view.trace(rays, faces, dn, support=view is center)[0]
                     if view is center:
                         support = owner.reshape(block.shape)
                         for l, a, r, b in cam.rects:

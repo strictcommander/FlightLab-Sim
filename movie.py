@@ -13,6 +13,7 @@ import tempfile
 import cv2
 import numpy as np
 
+from engine import _triangle_uv
 from integrity import require
 
 
@@ -95,11 +96,11 @@ class Movie:
         self.dn = np.array([f.dn for f in faces], float)
         self.index = np.array([-1 if f.texture is None else f.texture for f in faces])
         self.affine = np.array([f.uv is not None for f in faces])
-        self.uv0 = np.zeros((len(faces), 2))
-        self.gradient = np.zeros((len(faces), 3, 2))
+        self.uv = np.zeros((len(faces), 3, 2))
+        self.lengths = np.zeros((len(faces), 3))
         for i, face in enumerate(faces):
             if face.uv is not None:
-                self.uv0[i], self.gradient[i], _ = face.uv
+                self.uv[i], self.lengths[i], _ = face.uv
         self.grids = [CameraGrid(c) for c in engine.cameras]
 
     def nominal(self, i, j):
@@ -139,8 +140,9 @@ class Movie:
                 values[photo] = self.tex.sample(k, hit[photo])
             if uv.any():
                 ids = faces[uv]
-                delta = hit[uv]-self.xyz[ids, 0]
-                coords = self.uv0[ids]+np.einsum("ij,ijk->ik", delta, self.gradient[ids])
+                inward = self.input[ids, 8:17].reshape(-1, 3, 3)
+                distance = np.einsum("ij,ikj->ik", hit[uv], inward)-self.input[ids, 17:]
+                coords = _triangle_uv(self.uv[ids], self.lengths[ids], distance)
                 values[uv] = self.tex.bilinear(k, *coords.T)
         image = cam.background.copy()
         image.flat[selected] = np.rint(values).astype(np.uint8)
