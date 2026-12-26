@@ -25,7 +25,7 @@ def algorithm(stage):
             return stage(phase, phase + "_" + tag, cmd, cores, memory)
 
         links = block("links", ["links.py", tex, spots], 8, 4350)
-        clock = block("timing_raw", ["correspond.py", tex, rig, 2, 1], 4, 1800)
+        clock = None if phase == "fold" else block("timing_raw", ["correspond.py", tex, rig, 2, 1], 4, 1800)
         pairset = block("groups", ["pairs.py", links, rig], 1, 1550)
         maps = []
         for part in range(1 if phase == "train" else 2):
@@ -53,6 +53,8 @@ def algorithm(stage):
         geometry = block("surface", ["fusion.py", "surface", model, evidence, 456], 1, 4900)
         depth = block("depth", ["corroborate.py", fixed, evidence, geometry], 1, 2600)
         release = block("release", ["release.py", fixed, spots, geometry, depth], 1, 3050)
+        if phase == "fold":
+            return dict(model=fixed, geometry=geometry, release=release, depth=depth, links=links)
         camera_info = block("condition", ["observability.py", model], 1, 3150)
         shape = block("geometry_audit", ["geometry_audit.py", geometry, depth, release], 1, 1600)
         tracks = block("track_audit", ["track_audit.py", model, release / "identity.npz", links], 1, 2600)
@@ -71,8 +73,21 @@ def algorithm(stage):
     combined = stage("full", "index", ["partition.py", texture, dark, anon], 1, 600)
     # 四机阶段只复用静态背景和单帧特征，不读取三机模型、身份、网格和核验报告。
     full = solve("full", combined / "texture", combined / "dark")
+    # 第三次完全独立地拟合。四机都可用，仅时序与三机训练相同。
+    stage("train", "fold_allow", ["fourfold.py", "allow"], 1, 500)
+    limited = stage("fold", "fold_index", ["fourfold.py", "prepare", texture, dark, anon], 1, 600)
+    four = solve("fold", limited / "texture", limited / "dark")
+    independent = stage("eval", "fold_validation", [
+        "fourfold.py", "check", four["model"], four["release"] / "identity.npz",
+        four["geometry"] / "mesh.npz", limited, anon, bg], 4, 4100)
+    for phase, group in (("train", blind), ("full", full), ("fold", four)):
+        group["sightlines"] = stage(phase, phase + "_sightlines", [
+            "sightlines.py", group["model"], group["geometry"], group["release"] / "identity.npz"], 1, 2400)
+    full["trajectory"] = stage("full", "full_trajectory", [
+        "trajectory_view.py", full["model"], full["release"] / "identity.npz", bg], 1, 1600)
     return dict(manifest=split / "split" / "manifest.json", training=blind,
-                held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full)
+                held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full,
+                temporal_training=four, temporal_validation=independent)
 
 
 class StopAfterStage(Exception):
@@ -130,8 +145,10 @@ def run(source, root, jobs, video, through):
             raise ValueError("阶段入口不在源码目录")
         cmd = [sys.executable, "-B", "-u", str(executable), *map(str, args[1:])]
         limit = min(cores, jobs)
-        env = dict(os.environ, PHASE=phase, THREAD_LIMIT=str(limit), RAW=str(raw), OUTPUT=str(folder),
-                   SPLIT=str(split), PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1", TZ="Asia/Shanghai",
+        table = root / "fold" / "fold_index" / "manifest.json" if phase == "fold" and name != "fold_index" else split
+        runtime_phase = "full" if phase == "fold" else phase
+        env = dict(os.environ, PHASE=runtime_phase, THREAD_LIMIT=str(limit), RAW=str(raw), OUTPUT=str(folder),
+                   SPLIT=str(table), PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1", TZ="Asia/Shanghai",
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", NUMEXPR_NUM_THREADS="1",
                    OPENCV_OPENCL_RUNTIME="disabled", OPENCV_FFMPEG_THREADS="1", CUDA_VISIBLE_DEVICES="")
         print(datetime.now(BEIJING).isoformat(), name, str(folder), flush=True)
