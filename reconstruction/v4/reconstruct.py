@@ -94,6 +94,8 @@ def algorithm(stage):
     comparisons = stage("eval", "held_views", ["held_view.py", independent], 1, 1150)
     full["rigid_clock"] = stage("full", "full_rigid_clock", [
         "rigid_clock.py", full["model"]], 1, 3450)
+    full["camera_replay"] = stage("full", "full_camera_replay", [
+        "camera_replay.py", full["model"], full["release"] / "identity.npz", bg], 1, 1570)
     return dict(manifest=split / "split" / "manifest.json", training=blind,
                 held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full,
                 temporal_training=four, temporal_validation=independent, comparisons=comparisons)
@@ -135,6 +137,15 @@ def names():
     return labels
 
 
+def link_views(release, trajectory, review):
+    """在本轮输出目录用硬链接关联离线页面，保留单独打开和下载的能力。"""
+    for source, folder in ((release/"viewer.html", trajectory), (release/"viewer.html", review),
+                           (trajectory/"trajectory.html", review)):
+        if source.is_symlink() or not source.is_file() or not folder.is_dir():
+            raise ValueError("查看器输出不完整")
+        os.link(source, folder/source.name)
+
+
 def run(source, root, jobs, video, through):
     if jobs < 1:
         raise ValueError("并行数须为正数")
@@ -171,7 +182,10 @@ def run(source, root, jobs, video, through):
     with (root / "run.json").open("x", encoding="utf-8") as fp:
         json.dump(report, fp, default=str, allow_nan=False, indent=2, ensure_ascii=False)
     if "results" in report:
-        print("离线查看器", report["results"]["reconstruction"]["release"] / "viewer.html")
+        full = report["results"]["reconstruction"]
+        link_views(full["release"], full["trajectory"], full["camera_replay"])
+        print("离线查看器", full["release"] / "viewer.html")
+        print("四路同步回放", full["camera_replay"] / "camera_replay.html")
 
 
 if __name__ == "__main__":

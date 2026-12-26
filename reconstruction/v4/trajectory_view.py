@@ -134,7 +134,7 @@ def build(map_path, identity_path, out, bgdir=None):
 
 _PAGE = r'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; object-src 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; object-src 'none'; connect-src 'none'">
 <title>相机与运动回放</title>
 <style>
 :root{color-scheme:dark;--bg:#0b121a;--panel:#121d28;--edge:#2b3c4d;--ink:#e7edf2;--muted:#9fb3c2;--teal:#62ddd2;--amber:#ffd08a}
@@ -446,6 +446,7 @@ function timeline(){
 function render(){
  const pose=gap?null:D.poses[frame];
  drawScenes(pose);timeline();
+ if(window.cameraReview)window.cameraReview(frame,gap,picked,playing,choose,seekIndex,stop);
  $('slider').value=clock;
  $('prev').disabled=frame===0&&!gap;$('next').disabled=frame===L-1;
  $('time').textContent=clock.toFixed(6)+' / '+end.toFixed(6)+' s';
