@@ -1,6 +1,7 @@
 """多机全局快门成像。长度为米，角度为弧度，配置时间为整数纳秒。"""
 from bisect import bisect_right
 from copy import deepcopy
+from fractions import Fraction
 
 import numpy as np
 
@@ -37,7 +38,7 @@ class _Trajectory:
         _check(self.times[0] <= t <= self.times[-1], f"轨迹未覆盖 {t} ns")
         i = min(len(self.times) - 2, bisect_right(self.times, t) - 1)
         dt = self.times[i+1] - self.times[i]
-        s = (t - self.times[i]) / dt
+        s = float((t - self.times[i]) / dt)
         p = ((1+2*s)*(1-s)**2*self.pose[i] + (3-2*s)*s*s*self.pose[i+1]
              + dt*1e-9*s*(1-s)*((1-s)*self.rate[i] - s*self.rate[i+1]))
         # 机头向前，右翼向右，腹部向下。主动旋转 Rz(yaw) Ry(pitch) Rx(roll)。
@@ -130,6 +131,8 @@ class _Face:
     """双面不透明凸平面，黑点是平面内的圆形涂层。"""
 
     def __init__(self, cfg):
+        self.paint = cfg.get("paint", "both")
+        _check(self.paint in {"positive", "negative", "both"}, "未知的涂层方向")
         self.dn = _integer(cfg["dn"], 0)
         _check(self.dn <= 255, "机体灰度越界")
         self.v = _array(cfg["vertices_m"], (len(cfg["vertices_m"]), 3))
@@ -178,6 +181,9 @@ class _Face:
         keep = (d < depth[ids]) & (p @ self.inward.T >= self.border - 1e-12).all(axis=1)
         ids, p = ids[keep], p[keep]
         depth[ids], dn[ids], owner[ids] = d[keep], self.dn, -1
+        # 背面依然不透光，单面涂层只在指向相机的一侧出现。
+        if (self.paint == "positive" and num >= 0) or (self.paint == "negative" and num <= 0):
+            return
         for index, center, radius in self.dots:
             dot = ids[np.sum((p-center)**2, axis=1) <= radius**2]
             owner[dot], dn[dot] = index, 20
@@ -239,6 +245,15 @@ class Engine:
             centers = np.zeros_like(p)
             centers[ahead] = p[ahead] / p[ahead, 2:]
             uv = cam.project(centers)
+            # 强桶形畸变可能将远离光轴的方向折回图内。只接受与渲染同一分支的中心。
+            in_view = (ahead & (uv[:, 0] >= -.5) & (uv[:, 0] < cam.w-.5)
+                       & (uv[:, 1] >= -.5) & (uv[:, 1] < cam.h-.5))
+            if cam.dist.any() and in_view.any():
+                yd = (uv[in_view, 1] - cam.K[1, 2]) / cam.K[1, 1]
+                xd = (uv[in_view, 0] - cam.K[0, 2] - cam.K[0, 1]*yd) / cam.K[0, 0]
+                x, y = _inverse_brown(xd, yd, cam.dist)
+                _check(np.max(np.abs(np.column_stack((x, y))-centers[in_view, :2])) < 1e-10,
+                       "畸变投影存在多值，点中心与渲染射线不一致")
             rays = np.vstack((rays, centers))
         depth = np.full(len(rays), np.inf)
         dn = np.full(len(rays), 110.0)
@@ -302,7 +317,8 @@ class Engine:
             if numerator == 0:
                 image += center
             else:
-                image += self._sample(cam, t + numerator/(2*count), False, False)[0]
+                subtime = t + Fraction(numerator, 2*count)
+                image += self._sample(cam, subtime, False, False)[0]
         image /= count
         image += cam.glow
         if c["noise_dn"]:
