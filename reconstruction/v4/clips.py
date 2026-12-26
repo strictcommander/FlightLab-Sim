@@ -50,10 +50,14 @@ def image(c, i, meta=None):
     return g
 
 
-def index(root, out):
+def index(root, out, hold_camera=3):
     items = sorted(root.iterdir())
     if len(items) != 4 or not all(p.is_dir() and not p.is_symlink() for p in items):
         raise ValueError("需要四个独立视频帧目录")
+    if hold_camera not in range(4):
+        raise ValueError("留机序号须在 0 到 3 之间")
+    # 将指定的原始流放在留机位。其余三路保持排序，文件名和像素均不改变。
+    items.append(items.pop(hold_camera))
     maps = []
     missing = []
     for p in items:
@@ -148,7 +152,9 @@ if __name__ == "__main__":
     print(datetime.now().isoformat(),os.getpid(),workers(),flush=True)
     out = Path(os.environ.get("OUTPUT","/out"))
     if sys.argv[1]=="init":
-        index(Path(os.environ.get("RAW","/raw")),out/"split")
+        if len(sys.argv) not in (2,3):
+            raise ValueError("采集入口只接受一个留机序号")
+        index(Path(os.environ.get("RAW","/raw")),out/"split",int(sys.argv[2]) if len(sys.argv)==3 else 3)
     elif sys.argv[1]=="bg":
         m=manifest()
         with ThreadPoolExecutor(max_workers=min(4,workers())) as ex:

@@ -16,6 +16,19 @@ python3 reconstruct.py --videos /data/videos --out /data/run_videos --jobs 4
 - 视频目录下恰好放四个视频。解码器读取呈现时间并按解码顺序编号，灰度帧写入本次输出。请预留足够空间。输入须为固定分辨率，时间须严格递增。
 - 相机按名称排序，程序用实际存在的共同帧号建表。采集清单中缺失的帧、无法配对的帧和实际参与的帧分别记录。只核对输入可用 `--through split`。各阶段的命令、时间和输出位置在 `run.json`，运行日志在对应阶段的 `console.log`。
 
+### 轮换留机检验
+
+`--hold-camera` 指定按输入名称排序后留出的相机，序号从 0 到 3，默认 3。清单最后一行相机就是本次留出的相机，其他三路保持原有顺序。每轮都从四路原片重新开始。只有静态背景阶段能为留出的相机提供标定画面。该机用于打分的运动图像不能进入三机求解。冻结三维模型后再独立检验。不同留机轮次的三维点号和相对坐标系不能直接对齐。
+
+```sh
+for cam in 0 1 2 3
+do
+    python3 reconstruct.py --frames /data/frames --out "/data/held_$cam" --hold-camera "$cam" --through held_validation --jobs 4
+done
+```
+
+每个目录独立查看 `eval/held_validation/validation.json`。若建图、标定或定位失败，保留失败阶段和输出日志。没有外部点位真值时，外观指认的像素偏差和一对一空间重合分别报告。
+
 ## 怎样读取结果
 
 | 相对路径 | 内容 |

@@ -12,9 +12,14 @@ SOURCE = Path(__file__).resolve().parent
 BEIJING = timezone(timedelta(hours=8))
 
 
-def algorithm(stage):
+def algorithm(stage, hold_camera=3):
     """训练、验证、四机批次共用的确定性命令表。stage 必须返回阶段输出目录。"""
-    split = stage("init", "split", ["clips.py", "init"], 1, 600)
+    if hold_camera not in range(4):
+        raise ValueError("留机序号超出输入机位范围")
+    init = ["clips.py", "init"]
+    if hold_camera != 3:
+        init.append(str(hold_camera))
+    split = stage("init", "split", init, 1, 600)
     bg = stage("bg", "background", ["clips.py", "bg"], 4, 5600)
     rig = stage("train", "background_rig", ["background_rig.py", bg], 2, 6000) / "rig"
     bank = stage("train", "features", ["partition.py", bg], 8, 8150)
@@ -105,7 +110,7 @@ class StopAfterStage(Exception):
     """用户指定只运行到某个阶段。"""
 
 
-def execute(stage, through=None):
+def execute(stage, through=None, hold_camera=3):
     timeline = []
 
     def dispatch(phase, name, args, cores, memory):
@@ -120,7 +125,7 @@ def execute(stage, through=None):
         return Path(target)
 
     try:
-        result = algorithm(dispatch)
+        result = algorithm(dispatch, hold_camera)
     except StopAfterStage:
         return dict(through=through, stages=timeline)
     if through:
@@ -146,7 +151,7 @@ def link_views(release, trajectory, review):
         os.link(source, folder/source.name)
 
 
-def run(source, root, jobs, video, through):
+def run(source, root, jobs, video, through, hold_camera=3):
     if jobs < 1:
         raise ValueError("并行数须为正数")
     source = source.resolve(strict=True)
@@ -178,7 +183,7 @@ def run(source, root, jobs, video, through):
 
     if video:
         raw = stage("decode", "videos", ["videos.py", source], 4, 5000) / "frames"
-    report = execute(stage, through)
+    report = execute(stage, through, hold_camera)
     with (root / "run.json").open("x", encoding="utf-8") as fp:
         json.dump(report, fp, default=str, allow_nan=False, indent=2, ensure_ascii=False)
     if "results" in report:
@@ -197,5 +202,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--through", choices=names())
+    parser.add_argument("--hold-camera", type=int, default=3, choices=range(4),
+                        help="留出按原始文件名排序的第几路相机，从 0 开始计数")
     opts = parser.parse_args()
-    run(opts.frames or opts.videos, opts.out, opts.jobs, opts.videos is not None, opts.through)
+    run(opts.frames or opts.videos, opts.out, opts.jobs, opts.videos is not None, opts.through, opts.hold_camera)
