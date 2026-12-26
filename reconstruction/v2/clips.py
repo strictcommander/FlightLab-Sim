@@ -28,6 +28,16 @@ def manifest():
 
 def image(c, i, meta=None):
     d = manifest() if meta is None else meta
+    # 直接运行命令时也按冻结分区拒绝交叉读取图像。
+    phase = os.environ["PHASE"]
+    if phase == "bg" and i not in d["background"]:
+        raise PermissionError("背景阶段不能读取此帧")
+    if phase == "train" and (c >= d["blind"] or i not in d["train"]):
+        raise PermissionError("禁止建图时读取留出图像")
+    if phase == "reserved" and c != d["blind"] and i in d["train"]:
+        raise PermissionError("留出提取阶段不能读取训练图")
+    if phase not in ("train", "bg", "full", "reserved", "eval", "test"):
+        raise PermissionError("不接受未声明的数据分区")
     entry = d["streams"][c]
     path = Path(os.environ.get("RAW", "/raw"))/entry["id"]/entry["files"][i]
     g = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
@@ -45,24 +55,34 @@ def index(root, out):
     if len(items) != 4 or not all(p.is_dir() and not p.is_symlink() for p in items):
         raise ValueError("需要四个独立视频帧目录")
     maps = []
+    missing = []
     for p in items:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", p.name):
             raise ValueError("相机目录名不合法")
+        if (p/"frames.csv").is_symlink():
+            raise ValueError("采集清单不能指向外部")
+        absent = []
+        seen = set()
+        names = set()
         with (p/"frames.csv").open(encoding="utf-8-sig") as fp:
             files = {}
             for row in csv.DictReader(fp):
                 name = row["file"]
                 if not re.fullmatch(r"[A-Za-z0-9_-]+\.(?:bmp|png|jpe?g)", name, re.I):
                     raise ValueError("帧路径不合法")
-                if not (p/name).is_file():
-                    continue
                 j = int(row["index"])
-                if (p/name).is_symlink() or j in files:
-                    raise ValueError("存在外部文件或重复帧号")
+                if (p/name).is_symlink() or j in seen or name in names:
+                    raise ValueError("存在外部文件、重复帧号或重复文件")
+                seen.add(j)
+                names.add(name)
+                if not (p/name).is_file():
+                    absent.append(j)
+                    continue
                 files[j] = (name, int(row["timestamp"]))
         if not files:
             raise ValueError("找不到原始帧")
         maps.append(files)
+        missing.append(absent)
     ids = sorted(set.intersection(*(set(m) for m in maps)))
     if len(ids) < 16:
         raise ValueError("公共时序太短")
@@ -73,12 +93,12 @@ def index(root, out):
     bg = allowed[np.linspace(0, len(allowed)-1, min(41, max(len(allowed)//8, 3)), dtype=int)].tolist()
     train = sorted(set(range(n))-set(hold)-set(bg))
     streams = []
-    for p,m in zip(items, maps, strict=True):
+    for p,m,absent in zip(items, maps, missing, strict=True):
         times = [m[i][1] for i in ids]
         if min(np.diff(times)) <= 0:
             raise ValueError("采集时间非递增")
         streams.append(dict(id=p.name, files=[m[i][0] for i in ids], ticks=times,
-                            unmatched=sorted(set(m)-set(ids))))
+                            missing_from_disk=absent, unmatched=sorted(set(m)-set(ids))))
     meta = dict(frames=ids, streams=streams, background=bg, train=train, test=hold,
                 blind=3, time_unit="ns", input="decoded_frames")
     out.mkdir(exist_ok=False)
