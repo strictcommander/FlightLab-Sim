@@ -223,6 +223,11 @@ def main():
     p.add_argument("directories", nargs="+", type=Path)
     p.add_argument("--first-frame", nargs="+", type=int)
     p.add_argument("--output", type=Path, default=Path(os.getenv("SIM_OUTPUT", HERE / "runs")))
+    p = sub.add_parser("movie", help="按各机拍摄时刻制作多视图无声视频")
+    p.add_argument("--config", required=True, type=Path)
+    p.add_argument("--first-frame", type=int, default=0)
+    p.add_argument("--step", type=int, default=4, help="每个显示像素对应原图每轴的像素数")
+    p.add_argument("--output", type=Path, default=Path(os.getenv("SIM_OUTPUT", HERE / "runs")))
     sub.add_parser("verify").add_argument("directory", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
@@ -250,7 +255,13 @@ def main():
                   python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
                   opencv=cv2.__version__, cases=[])
     save(root / "START.json", record)
-    if args.command == "scene":
+    if args.command == "movie":
+        from movie import export
+        cfg = load(args.config)
+        pictures = load_images(cfg, args.config.resolve().parent)
+        record["movie"] = export(cfg, pictures, root, args.step, args.first_frame, prepare)
+        print("多机视频", root / "motion.mp4")
+    elif args.command == "scene":
         from field_view import export
         starts = args.first_frame if args.first_frame is not None else [0]*len(args.directories)
         export(args.directories, starts, root / "scene.html", SCHEMA, load, load_images)

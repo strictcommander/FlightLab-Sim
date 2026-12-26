@@ -12,3 +12,6 @@
 !photo_mesh.py
 !field_view.py
 !field_view.html
+!movie.py
+!ray_movie.cpp
+!movie.html

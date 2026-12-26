@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' file:; connect-src 'none'">
+<title>多机运动回放 · FlightLab</title>
+<style>
+:root{font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#182e37;background:#f2f4f3;--muted:#587079;--rule:#d8dfdd;--accent:#006f67}
+*{box-sizing:border-box}
+body,h1,h2,p,figure{margin:0}
+button,select{font:inherit;line-height:1.3;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,canvas:focus-visible{outline:3px solid #e59922;outline-offset:2px}
+button:hover{color:var(--accent)}
+b,strong,em{font-weight:600;font-style:normal}
+.mono,output,td{font:13px/1.45 Consolas,monospace;font-variant-numeric:tabular-nums}
+.wrap{max-width:1550px;margin:auto;padding:0 clamp(14px,3vw,50px) 20px}
+header,.bar,.group,.time,.brand,footer,.figureHead{display:flex;align-items:center}
+header{height:72px;justify-content:space-between;gap:10px;border-bottom:1px solid #bccbc7}
+.brand{gap:12px;white-space:nowrap}.brand svg{width:35px}
+.brand b{font:700 19px/1 Arial,sans-serif;letter-spacing:.015em}.brand i{width:1px;height:18px;background:#bccbc7;margin:0 4px}
+h1{font-size:17px;font-weight:600}.private{font-size:13px;color:var(--muted)}.private:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:8px;background:#c58b3b}
+
+.wrap{max-width:1460px;padding-bottom:28px}
+header{height:64px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,25%);gap:28px;padding:20px 0}
+.movie{min-width:0}
+#stage{position:relative;overflow:hidden;border-radius:7px;background:#171919;margin:auto;max-width:100%;width:min(100%,var(--fit))}
+video{position:absolute;height:100%;width:100%;inset:0;display:block}
+#stage:fullscreen{background:#171919;border-radius:0;width:100%;height:100%;display:grid;place-items:center}
+#mask{position:relative;overflow:hidden;aspect-ratio:var(--ratio);width:100%}
+#stage:fullscreen #mask{width:min(100vw,calc(100vh * var(--ratio)))}
+#tap{position:absolute;inset:0;width:100%;height:100%;cursor:zoom-in}#tap.close{cursor:zoom-out}
+#expand{position:absolute;right:10px;bottom:10px;padding:6px 9px;border-radius:5px;line-height:1.3;background:#0e1e24ca;color:#f0f4f3;font-size:13px}
+#problem{background:#781c16;color:#fff;padding:12px;position:relative}
+.transport{display:flex;align-items:center;justify-content:center;gap:10px;margin:17px 0 0}
+.transport button{display:inline-grid;place-items:center;flex-shrink:0;width:35px;height:35px;border-radius:50%;border:1px solid #c2cfce;font:20px/1 Arial}
+.transport #play{color:white;background:var(--accent);font-size:14px}
+input{flex:1;min-width:36px;cursor:pointer;margin:0 5px;accent-color:var(--accent)}
+select{padding:6px 4px;border:1px solid #c2cfce;border-radius:4px;font-size:13px}
+.caption{font-size:12px;margin:14px 0 0;color:var(--muted)}
+aside{display:flex;flex-direction:column;gap:20px;padding-top:4px}
+h2{font-size:15px}.eyebrow{font-size:12px;letter-spacing:.06em;color:#4e656b}
+#now{display:flex;align-items:baseline;gap:10px;color:#0a5954;font-weight:600}
+#number{font:600 46px/1.2 Consolas,monospace;letter-spacing:-.04em}
+#span{font:13px/1.6 Consolas,monospace;color:var(--muted)}
+.clock{display:flex;align-items:end;justify-content:space-between;gap:8px;border-bottom:1px solid var(--rule);padding-bottom:14px}
+#clock{font:600 21px/1.4 Consolas,monospace}
+#list{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+#list button{border-radius:5px;display:flex;align-items:center;gap:7px;padding:11px;text-align:left;font:14px/1.4 Consolas,"Microsoft YaHei",monospace}
+#list button:before{content:"";border:1px solid #99aeac;width:8px;height:8px;border-radius:50%}
+#list button[aria-pressed=true]{background:#006f67;color:#fff}
+#list button[aria-pressed=true]:before{background:#d0f1ed;border-color:transparent}
+#list button span{margin-left:auto;font-size:12px}
+.size{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--rule);padding-top:13px;color:#39545e;font-size:13px}
+.size+.size{border:0;padding-top:8px}
+.help{color:var(--muted);font-size:13px;line-height:1.75}
+footer{padding:14px 0;border-top:1px solid var(--rule);font-size:12px;line-height:1.6;color:var(--muted)}
+@media(max-width:1000px){.wrap{padding:0 16px 18px}main{gap:15px;grid-template-columns:minmax(0,1fr) 250px}aside{gap:14px}#number{font-size:36px}#clock{font-size:18px}#list button{padding:9px;font-size:13px}}
+@media(max-width:770px){header{height:54px}.brand{gap:7px}.brand svg{width:28px}.brand b{font-size:17px}h1{font-size:15px}.private{font-size:11px}.wrap{padding-inline:11px}main{display:flex;flex-direction:column;padding-top:11px;gap:13px}.movie{width:100%}aside{gap:10px}.transport{gap:6px;margin-top:10px}.transport button{width:32px;height:32px}#position{font-size:12px}.clock{padding-bottom:8px}.caption{margin-top:8px}#list{display:grid;grid-template-columns:1fr 1fr;gap:3px}#list button{flex-wrap:wrap;gap:5px;padding:7px 6px}#list button:first-child{grid-column:1/-1}#list button span{font-size:11px}#number{font-size:30px}}
+@media(max-width:450px){.private{display:none}#position{display:none}#list button span{display:none}}
+</style></head>
+<body><div class="wrap">
+<header><div class="brand"><svg viewBox="0 0 42 38" aria-hidden="true"><path d="M1 20 38 2 26 35l-7-11Z" fill="#057b70"/><path d="M8 34 19 23 38 2 14 20Z" fill="#102c38"/><path d="m3 30 9-6-3 6Z" fill="#ce8735"/></svg><b>FlightLab</b><i></i><h1>飞机运动回放</h1></div><div class="private">仿真视频 · 离线查看</div></header>
+<main>
+<section class="movie" aria-label="同屏视频">
+<div id="stage"><div id="mask">
+<video id="clip" src="motion.mp4" preload="auto" muted playsinline loop></video>
+<button id="tap" aria-label="单击查看对应机位"></button>
+<button id="expand" aria-label="切换全屏">全屏</button>
+<p id="problem" role="alert" hidden>无法播放。请将本页和 motion.mp4 放在同一目录，用支持 H.264 的浏览器打开。</p>
+</div></div>
+<div class="transport">
+<button id="prev" aria-label="上一帧">‹</button><button id="play" aria-label="播放">▶</button><button id="next" aria-label="下一帧">›</button>
+<input id="seek" type="range" min="0" step="1" value="0" aria-label="视频帧">
+<output id="position"></output>
+<select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option></select>
+</div>
+<p class="caption">点画面单看一个机位，再点返回同屏。按左右键逐帧看，空格播放或暂停。</p>
+</section>
+<aside>
+<div class="clock"><div><div class="eyebrow">当前帧</div><div id="now"><b id="number"></b><span id="span"></span></div></div><div><div class="eyebrow">经过时间</div><output id="clock"></output></div></div>
+<section><h2>机位与拍摄时刻</h2><div id="list"></div></section>
+<section><div class="size">原始画幅 <output id="raw"></output></div><div class="size">单机预览 <output id="small"></output></div></section>
+<p class="help">画面按各机的采集时刻生成，视频按第一台相机的平均帧率播放。表中时刻取各机采集清单。</p>
+</aside>
+</main>
+<footer>带实拍纹理的三维仿真。预览经过缩小和视频压缩，像素测量请用无损原图。</footer>
+</div>
+<script id="data" type="application/json">__MOVIE_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),data=JSON.parse($("data").textContent);
+const v=$("clip"),stage=$("stage"),seek=$("seek"),cameras=data.cameras;
+const n=data.count,cols=data.cols,rows=data.rows;
+let selected=-1,index=0;
+function choose(i){
+ selected=i;
+ const all=i<0;
+ const ratio=(data.width/data.height)*(all?1:rows/cols);
+ stage.style.setProperty("--ratio",ratio);
+ stage.style.setProperty("--fit","calc(max(410px, 100vh - 198px) * "+ratio+")");
+ v.style.width=(all?1:cols)*100+"%";v.style.height=(all?1:rows)*100+"%";
+ v.style.left=all?0:-(i%cols)*100+"%";v.style.top=all?0:-Math.floor(i/cols)*100+"%";
+ $("tap").classList.toggle("close",!all);
+ $("tap").setAttribute("aria-label",all?"单击查看对应机位":"返回全部机位");
+ for(let j=-1;j<cameras.length;j++)$("view"+j).setAttribute("aria-pressed",String(i===j))
+}
+for(let i=-1;i<cameras.length;i++){
+ const b=document.createElement("button");b.id="view"+i;
+ b.textContent=i<0?"全部机位":cameras[i].id;
+ const ts=document.createElement("span");ts.id="ms"+i;b.append(ts);
+ b.onclick=()=>choose(i);
+ $("list").append(b)
+}
+$("ms-1").textContent=cameras.length+" 路";
+$("span").textContent=data.first+"–"+(data.first+n-1);
+$("raw").textContent=data.raw.join(" × ")+" px";
+$("small").textContent=data.small.join(" × ")+" px";seek.max=n-1;
+function printFrame(j){
+ index=j;seek.value=j;
+ $("number").textContent=data.first+j;
+ $("clock").textContent=((cameras[0].times[j]-cameras[0].times[0])/1e9).toFixed(3)+" s";
+ $("position").textContent=(j+1)+" / "+n;
+ cameras.forEach((c,k)=>{$("ms"+k).textContent=(c.times[j]/1e6).toFixed(3)+" ms"})
+}
+function onFrame(t,info){
+ if(!v.paused)printFrame(Math.min(n-1,Math.round(info.mediaTime*data.fps)));
+ v.requestVideoFrameCallback(onFrame)
+}
+function go(j){
+ v.pause();printFrame((j+n)%n);v.currentTime=(index+.25)/data.fps
+}
+function toggle(){if(v.paused)v.play().catch(()=>{$("problem").hidden=false});else v.pause()}
+v.onplay=()=>{$("play").textContent="Ⅱ";$("play").setAttribute("aria-label","暂停")};
+v.onpause=()=>{$("play").textContent="▶";$("play").setAttribute("aria-label","播放")};
+v.onerror=()=>{$("problem").hidden=false};
+$("tap").onclick=e=>{
+ if(selected>=0){choose(-1);return}
+ const b=$("mask").getBoundingClientRect();
+ const i=Math.floor((e.clientY-b.top)*rows/b.height)*cols+Math.floor((e.clientX-b.left)*cols/b.width);
+ if(i<cameras.length)choose(i)
+};
+$("expand").onclick=()=>document.fullscreenElement?document.exitFullscreen():stage.requestFullscreen();
+document.onfullscreenchange=()=>{$("expand").textContent=document.fullscreenElement?"退出全屏":"全屏"};
+$("play").onclick=toggle;$("next").onclick=()=>go(index+1);$("prev").onclick=()=>go(index-1);
+seek.oninput=()=>go(Number(seek.value));
+$("speed").onchange=e=>{v.playbackRate=Number(e.target.value)};
+document.onkeydown=e=>{
+ if(e.target.tagName==="SELECT")return;
+ if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();go(index+(e.key==="ArrowLeft"?-1:1))}
+ if(e.code==="Space"){e.preventDefault();toggle()}
+};
+choose(-1);printFrame(0);v.requestVideoFrameCallback(onFrame);
+</script></body></html>
