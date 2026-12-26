@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 import numpy as np
+from scipy.stats import binomtest
 from clips import manifest, write_json
 from correspond import stamps, fundamental, rectify, signed_dist
 from grow import load_map
@@ -37,7 +38,31 @@ def lag_scan(rows,xy,r,a,b,lag=2):
     # 按拍摄时刻分组，避免把同一帧数百个同向像点看成独立重复实验。
     pertime=np.array([np.median(np.abs(E[tt[m]==t]),axis=0) for t in np.unique(tt[m])])
     doc['per_time_best_counts']=np.bincount(np.argmin(pertime,axis=1),minlength=len(offsets)).tolist()
-    doc['status']='identified' if count>=8 and scores[lag]==min(scores) else 'unresolved'
+    # 每个比较窗口共用同一组时刻。取互不重叠窗口检验时移的方向，平局不算胜。
+    samples=[]
+    for row,t in enumerate(np.unique(tt[m])):
+        if not samples or t-last>2*lag:
+            samples.append(row)
+            last=t
+    k=int(np.argmin(scores))
+    delta=pertime[samples]-pertime[samples,k,None]
+    trials=[]
+    for other in range(len(offsets)):
+        if k==other:
+            continue
+        u=delta[:,other]
+        wins=int((u>0).sum())
+        n=int((u!=0).sum())
+        p=float(binomtest(wins,n,.5,alternative='greater').pvalue) if n else 1.
+        trials.append(dict(against=int(offsets[other]),wins=wins,non_ties=n,one_sided=p))
+    # 候选是从同一组中选出的，计入所有有方向的成对比较。
+    family=len(offsets)*(len(offsets)-1)
+    resolved=all(row['one_sided']*family<.05 for row in trials)
+    doc.update(nonoverlapping_windows=len(samples),comparisons=trials,
+               assumption='互不重叠的时窗方向可交换，相关运动仍可能导致偏差')
+    doc['status']='unresolved'
+    if resolved and np.count_nonzero(scores==scores[k])==1:
+        doc['status']='identified' if k==lag else 'shifted'
     return doc
 
 
@@ -97,12 +122,52 @@ def estimate_delay(rows,xy,r,a,b,ts):
     return doc
 
 
+def graph(gaps,delays):
+    # 求解各相机相对最早编号相机的曝光延迟，保留全部边及其闭环冲突。
+    labels=sorted({c for row in gaps for c in row['cameras']})
+    index={k:i for i,k in enumerate(labels)}
+    cols=len(labels)-1
+    B=[]
+    observations=[]
+    uncertainty=[]
+    edges=[]
+    for gap,delay in zip(gaps,delays,strict=True):
+        if gap.get('status')!='identified' or delay.get('status')!='observable':
+            continue
+        a,b=gap['cameras']
+        v=np.zeros(len(labels))
+        v[index[a]]=-1
+        v[index[b]]=1
+        B.append(v[1:])
+        observations.append(delay['delay_s'])
+        uncertainty.append(delay['cluster_se_s'])
+        edges.append([a,b])
+    result=dict(cameras=labels,edges=edges,unknowns=cols,independent_edges_assumed=False)
+    if not B:
+        return dict(result,rank=0,status='unobservable')
+    B=np.asarray(B)
+    rank=int(np.linalg.matrix_rank(B))
+    if rank<cols:
+        return dict(result,rank=rank,status='disconnected')
+    y=np.asarray(observations)
+    shifts=np.linalg.lstsq(B,y,rcond=None)[0]
+    residual=y-B@shifts
+    # 不假设边独立。把所有边的边际区间上界按绝对系数相加。
+    sensitivity=np.linalg.solve(B.T@B,B.T)
+    width=1.96*np.abs(sensitivity)@np.asarray(uncertainty)
+    tolerance=1.96*np.asarray(uncertainty)+np.abs(B)@width
+    inconsistent=bool((np.abs(residual)>tolerance+np.finfo(float).eps).any())
+    return dict(result,rank=rank,status='inconsistent' if inconsistent else 'conditional',
+                excess_equations=len(y)-rank,offset_s=[0.,*shifts.tolist()],
+                residual_s=residual.tolist(),sensitivity_s=[0.,*width.tolist()])
+
+
 def report(q,xy,r,meta):
     ts,offset,jitter=stamps(meta)
     pairs=list(itertools.combinations(np.unique(q[:,1]).tolist(),2))
     gaps=[lag_scan(q,xy,r,a,b) for a,b in pairs]
     delays=[estimate_delay(q,xy,r,a,b,ts) for a,b in pairs]
-    return dict(offset_s=offset.tolist(),residual_stamp_max_s=np.abs(jitter).max(axis=1).tolist(),
+    return dict(relative_clock=graph(gaps,delays),offset_s=offset.tolist(),residual_stamp_max_s=np.abs(jitter).max(axis=1).tolist(),
                 interval_s=np.median(np.diff(ts,axis=1),axis=1).tolist(),integer=gaps,
                 fractional=delays,unit='s',sign='positive means second captured later than first',
                 note='帧号为同步候选。时间偏差来自直接轨迹，不对缺帧插值；小数帧只作诊断，不修改测量。')
