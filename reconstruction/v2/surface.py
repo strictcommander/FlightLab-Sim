@@ -31,7 +31,8 @@ def _prepare(view):
     if min(k[0, 0], k[1, 1]) <= 0 or not np.allclose(k[2], [0, 0, 1]) or k[0, 1] or k[1, 0]:
         raise ValueError('需要 OpenCV 零斜切针孔内参')
     return dict(image=image, mask=mask, R=r, K=k, t=t, d=d, C=-r.T @ t,
-                name=str(view['name']), complete=bool(view.get('complete', True)))
+                name=str(view['name']), complete=bool(view.get('complete', True)),
+                votes=np.asarray(view['votes'],float) if 'votes' in view else None)
 
 
 def _distort(x, y, d, jac=False):
@@ -133,6 +134,8 @@ def _mask(v, xyz, *, return_valid=False):
 def _classify(cams, xyz):
     """任一确定背景可排除该位置，未知像素不投票。"""
     vote = np.zeros(len(xyz), np.int32)
+    evidence = np.zeros(len(xyz))
+    probabilistic = all(v["votes"] is not None for v in cams)
     live = np.arange(len(xyz))
     domain = np.ones(len(xyz), bool)
     for v in cams:
@@ -142,15 +145,71 @@ def _classify(cams, xyz):
         if v['complete']:
             domain[live] &= valid
         vote[live] += s == 255
+        if probabilistic:
+            evidence[live] += valid * np.where(s == 255,v['votes'][0],v['votes'][1])
         vote[live[s == 0]] = -1
         live = live[s != 0]
     # 声明完整的视图共同决定可搜索的视场。越出该范围既不作前景，也不产生切割面。
+    if probabilistic:
+        domain &= evidence > 0
     vote[~domain & (vote >= 0)] = 0
     return vote
 
 
 def _coords(ids, shape, origin, pitch):
     return np.column_stack(np.unravel_index(ids, shape)) * pitch + origin
+
+
+def _limit_boxes(cams,lo,hi,steps=64):
+    """用保守投影盒收窄搜索域。只排除整盒无物体证据或落在确定背景的区域。"""
+    length=np.max(hi-lo)/steps
+    shape=np.ceil((hi-lo)/length).astype(int)
+    c=np.indices(shape).reshape(3,-1).T
+    centers=lo+(c+.5)*length
+    rad=length*np.sqrt(3)*.5
+    live=np.arange(len(centers))
+    possible=np.zeros(len(centers),np.int32)
+    classify=all(v["votes"] is not None for v in cams)
+    best=np.zeros(len(centers))
+    for v in cams:
+        if not len(live):
+            raise ValueError('外锥不支持三维区域')
+        h,w=v['mask'].shape
+        q=centers[live]@v['R'].T+v['t']
+        z=q[:,2]
+        above=z>rad
+        denom=np.maximum(z-rad,1e-8)
+        rho=np.linalg.norm(q[:,:2],axis=1)/np.maximum(z,1e-8)
+        dr=rad*(1+rho)/denom
+        # 畸变映射雅可比范数的保守上界，覆盖整个外接球。
+        r=np.where(above,rho+dr,0.)
+        a,b,p,q2,d=abs(v['d'])
+        lip=1+3*a*r**2+5*b*r**4+7*d*r**6+8*(p+q2)*r
+        delta=max(v['K'][0,0],v['K'][1,1])*lip*dr+1
+        u,y,_=_project(v,centers[live])
+        def ends(s,n):
+            lower=np.where(above,s-delta,0)
+            upper=np.where(above,s+delta,n)
+            return np.clip(np.floor(lower),0,n).astype(int),np.clip(np.ceil(upper)+1,0,n).astype(int),((lower>=0)&(upper<n))
+        x0,x1,xin=ends(u,w)
+        y0,y1,yin=ends(y,h)
+        def exists(mask):
+            table=cv2.integral(mask.astype(np.uint8),sdepth=cv2.CV_32S)
+            return table[y1,x1]-table[y0,x1]-table[y1,x0]+table[y0,x0]>0
+        any_surface=exists(v['mask']==255)
+        possible[live]+=any_surface
+        if classify:
+            # 取投影整盒内各视图能达到的最高证据值，含跨画幅边界时的零贡献。
+            opt=np.where(any_surface,v['votes'][0],v['votes'][1])
+            best[live]+=np.where(above&xin&yin,opt,np.maximum(opt,0.))
+        reject=above&xin&yin&~exists(v['mask']!=0)
+        live=live[~reject]
+    live=live[possible[live]>=2]
+    if classify:
+        live=live[best[live]>0]
+    if not len(live):
+        raise ValueError('没有跨视角共同支持的体素')
+    return np.maximum(lo,centers[live].min(axis=0)-length*.5),np.minimum(hi,centers[live].max(axis=0)+length*.5)
 
 
 def _volume(cams, lo, hi, cells):
@@ -231,8 +290,15 @@ def _hull(cams, state, origin, pitch, iterations):
         if v['complete']:
             domain &= valid
         support += s == 255
-        constraint += (s == 255) & (_mask(v, lo) == 0)
-    keep = np.all((domain & (constraint > 0) & (support >= 2))[faces], axis=1)
+        # 只接受同一视图同一条空间网格边上确实存在外背景和内前景的证据。
+        # 过渡带可能有若干不确定像素，二分仅确定外包络，不把过渡带标作机体。
+        # 外部贴近界面时仍须为背景，内部证据最远不得超过原网格边另一端。
+        control = (_mask(v, lo) == 0) & ((s == 255) | (_mask(v, b) == 255))
+        constraint += control
+    # 外包络是经多图支持的可行体与实测背景约束的交界。
+    # 另存同视角前景到背景的直接夹界证据。它和包络、光度测深是三个不同量。
+    # 没有实测背景的未知格子从未参与造面。
+    keep = np.all((domain & (support >= 2) & (_classify(cams,hi)>=2))[faces], axis=1)
     omitted = int((~keep).sum())
     if not keep.any():
         raise ValueError('没有同视图明确轮廓形成的三角面')
@@ -306,7 +372,7 @@ def _patches(cams, idx, positions):
     """对同一局部切面上的实体采样点做三次独立投影及双线性灰度采样。"""
     n, levels, pixels, _ = positions.shape
     colors = np.empty((n, 3, levels, pixels), np.float32)
-    valid = np.zeros((n, 3, levels), bool)
+    visible = np.ones((n, levels, pixels),bool)
     for i in np.unique(idx):
         ids, slots = np.nonzero(idx == i)
         v = cams[i]
@@ -314,16 +380,19 @@ def _patches(cams, idx, positions):
         sx = u.astype(np.float32).reshape(len(ids), -1)
         sy = w.astype(np.float32).reshape(len(ids), -1)
         m = cv2.remap(v['mask'], sx, sy, cv2.INTER_LINEAR, borderValue=127)
-        valid[ids, slots] = np.all((m.reshape(-1, levels, pixels) == 255)
-                                   & ok.reshape(-1, levels, pixels), axis=2)
+        # 三幅图只使用联合可见的同一组采样点。未知不提供纹理信息。
+        visible[ids] &= (m.reshape(-1, levels, pixels)==255) & ok.reshape(-1,levels,pixels)
         gray = cv2.remap(v['image'], sx, sy, cv2.INTER_LINEAR)
         colors[ids, slots] = gray.reshape(-1, levels, pixels)
-    colors -= colors.mean(axis=-1, keepdims=True)
+    count=visible.sum(axis=-1)
+    # 归一化相关在相同的像素子集上计算。共同支持不足半个窗口时没有可比纹理。
+    colors *= visible[:,None]
+    mean=colors.sum(axis=-1)/np.maximum(count,1)[:,None]
+    colors -= mean[:,:,:,None]*visible[:,None]
     length = np.sqrt(np.sum(colors*colors, axis=-1))
-    # 灰度标准差低于一个量化级的局部区域无法支撑纹理匹配。
-    valid &= length >= np.sqrt(pixels)
+    valid = (count*2>=pixels) & (length.min(axis=1)>=np.sqrt(count))
     colors /= np.where(length > 0, length, 1.)[:, :, :, None]
-    return colors, valid.all(axis=1)
+    return colors, valid
 
 
 def _stereo(cams, vertices, end, normals, idx, state, origin, pitch, min_ncc):
@@ -339,11 +408,11 @@ def _stereo(cams, vertices, end, normals, idx, state, origin, pitch, min_ncc):
     for slot in range(3):
         clear = _clear_rays(vertices[eligible], centers[idx[eligible, slot]], state, origin, pitch)
         eligible = eligible[clear]
-    # 两端是检验邻居。内部候选从包络沿相交边向内延伸，最大位移为剩余边长的 3/4。
-    fractions = np.arange(-1, 5) / 4.
-    xy = np.stack(np.meshgrid(np.arange(-2, 3), np.arange(-2, 3)), axis=2).reshape(-1, 2)
-    for start in range(0, len(eligible), 1024):
-        which = eligible[start:start+1024]
+    # 两端是检验邻居。内部候选从包络沿相交边向内延伸，最大位移为剩余边长的 7/8。
+    fractions = np.arange(-1, 9) / 8.
+    xy = np.stack(np.meshgrid(np.arange(-4, 5), np.arange(-4, 5)), axis=2).reshape(-1, 2)
+    for start in range(0, len(eligible), 256):
+        which = eligible[start:start+256]
         p, n, cam = vertices[which], normals[which], idx[which]
         first = cam[:, 0]
         size = np.sum((p-centers[first])*forward[first], axis=1) / focal[first]
@@ -458,6 +527,9 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
         raise FileExistsError('表面输出目录包含同名文件，拒绝覆盖')
     out.mkdir(parents=True, exist_ok=True)
     lo, hi = _bounds(cams)
+    lo, hi = _limit_boxes(cams,lo,hi)
+    lo, hi = _limit_boxes(cams,lo,hi,steps=96)
+    print("可证实搜索范围",(hi-lo).round(4),flush=True)
     state, origin, pitch = _volume(cams, lo, hi, cells)
     volume_done = time.perf_counter()
     hull, faces, end, constraints, support, omitted = _hull(cams, state, origin, pitch, iterations)
@@ -471,7 +543,7 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
     rows = _verify(cams, xyz, vertices, faces, confidence, pitch)
     with (out/'mesh.npz').open('xb') as stream:
         np.savez(stream, vertices=vertices, faces=faces.astype(np.int32), confidence=confidence,
-                 envelope_vertices=hull, stereo_supported=matched)
+                 envelope_vertices=hull, stereo_supported=matched, same_view_bracketed=constraints>0)
     _save_ply(out/'mesh.ply', vertices, faces, confidence)
     with (out/'surface_evidence.npz').open('xb') as stream:
         np.savez(stream, grid_state=state, grid_origin=origin, grid_pitch=pitch,
@@ -493,6 +565,7 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
         'stereo_candidates': eligible, 'stereo_vertices': int(matched.sum()),
         'moved_vertices': int((sample > 1).sum()), 'stereo_faces': int((confidence == 1).sum()),
         'envelope_only_faces': int((confidence == 0).sum()),
+        'same_view_bracketed_faces': int(np.all(constraints[faces]>0,axis=1).sum()),
         'point_count': len(rows),
         'point_status': {key: sum(row[-1] == key for row in rows) for key in sorted({r[-1] for r in rows})},
         'point_distance_median': float(np.median([row[8] for row in rows])) if rows else None,
@@ -500,13 +573,16 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
         'seconds': dict(zip(('volume', 'hull', 'stereo', 'verify_write'), np.diff(times).tolist())),
         'total_seconds': times[-1] - start,
         '说明': [
+            '外包络在有多视图支持的可行体与实测背景之间。未获同视图内外证据的外界面仅是上界，不能充当观测面。',
+            '分类使用图像级前景与未知的对数似然比，参数存在视图记录。未支持的未知格不产生三角面。',
+            'same_view_bracketed 标记同视图同体素边的内外证据，二分精度不等于物理精度。',
             '坐标及距离沿用输入机体系相对单位。点序号、视图序号、面序号从 0 开始。',
             '格点位置为 grid_origin + grid_pitch * [i,j,k]。-1 为背景，0 为证据不足，1 为至少两幅前景且没有背景冲突。',
             '图外和 127 不作背景投票。只有在所有完整视图视场内才支持建面，未知格点不参与造面，开放边界不补面。',
             '轮廓交集给出体积外包络。真实凹陷和遮挡区域仍可能未知，无纹理证据的面不算实测表面。',
             '每面 confidence 是有三视图纹理证据的顶点比例。视线按半格检查，自遮挡的细节受空间采样限制。',
-            'stereo_sample 为 -1 表示无匹配。1 至 4 对应从包络到内部边端的 0、1/4、1/2、3/4 位置。',
-            '黑点未参与造面。near 表示到最近三角面不超过一个格子体对角线，不能证明物理接触。normal_offset 沿该面外法向取正。'
+            'stereo_sample 为 -1 表示无匹配。1 至 8 对应从包络到内部边端等分八份的 0 至 7/8 位置。',
+            '三维点坐标未参与造面，分割使用刚性观测。near 表示到最近三角面不超过一个格子体对角线，不能证明物理接触。normal_offset 沿该面外法向取正。'
         ]
     }
     with (out/'surface.json').open('x', encoding='utf-8') as stream:
