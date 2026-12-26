@@ -30,6 +30,7 @@ python3 reconstruct.py --videos /data/videos --out /data/run_videos --jobs 4
 | `full/full_local_surface/local_surface.ply`、`local_surface.csv` | 区域纹理独立估计的局部位置和法向，以及被遮挡或无法核验的原因 |
 | `full/full_resolved/id_map.csv`、`id_pairs.csv` | 原始编号到新编号的映射，以及相同身份假设的逐项证据 |
 | `eval/fold_validation/geometry_support.json` | 其他机位预测与原片暗点一对一重合的数量上界及错时对照 |
+| `full/full_rigid_clock/rigid_clock.json` | 以整段共同运动估计相对曝光时差，并检查局部可辨识性 |
 | `full/full_sightlines/sightlines.csv` | 每条观测射线与表面的首交位置、距离差和证据来源 |
 | `eval/held_validation/validation.json` | 三机建图的独立留机和留时结果 |
 | `eval/fold_validation/fourfold.json` | 四机建图的留时结果及逐机外推 |
@@ -54,3 +55,9 @@ python3 reconstruct.py --videos /data/videos --out /data/run_videos --jobs 4
 使用图像时间戳估计固定时钟差，利用多组整帧偏移和跨机运动线索核验，亚帧时差报告条件不确定度。重建仍要求对应帧代表同时采集，时间线索断开时不自动重排或插帧。相机参数的局部秩、点位的条件协方差和分时重复性不能代替独立真值。训练误差小也不能证明真实尺寸或身份正确。
 
 空间核验把所有落在传感器内的投影与实际检测圆组成二分图，一次检测最多对应一个预测。另将同一相机的图像循环错开半段作对照。即使所有空间重合都被计入，结果也只能表示吻合数量的上界。它不验证身份，不影响点号、位姿或原始误差。
+
+### 相机之间的亚帧时差
+
+时差正值表示在相同帧号下，该机比第一台有观测的相机更晚曝光。整段结果另外用六自由度运动作局部诊断，允许相机之间没有直接共视点。仅在帧号连续且三个相邻时刻都有位姿时求中心差分，所有可用原始像素残差等权。线性化后同时消去三维点、姿态、内外参和镜头畸变的影响。时间与点号分组的误差、前向和后向差分分别列出。
+
+只有相机与时差方向可辨，且三种差分的估计连同误差范围都落在半个帧间隔以内，才标记为 `local_subframe`。这是对冻结解的一阶检查。缺少外部同步信号，无法证明绝对时钟精度，输出不会改动原片、点号、位姿或验证数据。

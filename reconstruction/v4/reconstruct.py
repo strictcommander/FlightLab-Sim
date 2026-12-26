@@ -92,6 +92,8 @@ def algorithm(stage):
     full["trajectory"] = stage("full", "full_trajectory", [
         "trajectory_view.py", full["model"], full["release"] / "identity.npz", bg], 1, 1600)
     comparisons = stage("eval", "held_views", ["held_view.py", independent], 1, 1150)
+    full["rigid_clock"] = stage("full", "full_rigid_clock", [
+        "rigid_clock.py", full["model"]], 1, 3450)
     return dict(manifest=split / "split" / "manifest.json", training=blind,
                 held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full,
                 temporal_training=four, temporal_validation=independent, comparisons=comparisons)
