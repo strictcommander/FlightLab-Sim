@@ -70,7 +70,7 @@ def algorithm(stage, hold_camera=3):
         tracks = block("track_audit", ["track_audit.py", model, release / "identity.npz", links], 1, 2600)
         return dict(model=fixed, geometry=geometry, release=release, depth=depth, links=links,
                     camera_info=camera_info, clock_check=clock, shape_check=shape, track_check=tracks,
-                    identities=resolved, local_surface=local)
+                    identities=resolved, local_surface=local, group_selection=pairset)
 
     blind = solve("train", texture, dark)
     anon = stage("reserved", "held", ["partition.py", bg], 6, 6300)
@@ -101,6 +101,8 @@ def algorithm(stage, hold_camera=3):
         "rigid_clock.py", full["model"]], 1, 3450)
     full["camera_replay"] = stage("full", "full_camera_replay", [
         "camera_replay.py", full["model"], full["release"] / "identity.npz", bg], 1, 1570)
+    full["pair_pose"] = stage("full", "full_pair_pose", [
+        "pair_pose.py", full["model"], full["group_selection"] / "selection.json"], 1, 1460)
     return dict(manifest=split / "split" / "manifest.json", training=blind,
                 held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full,
                 temporal_training=four, temporal_validation=independent, comparisons=comparisons)
