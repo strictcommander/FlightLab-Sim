@@ -95,6 +95,8 @@ def correspondences(obs,r,xyz,poses,cams,mapping,gate):
 def assign(used,still,obs,r,xyz,poses,cams,mapping,chains,gate):
     votes=correspondences(obs,r,xyz,poses,cams,mapping,gate)
     labels=used.copy()
+    # 单幅图同一身份只有一次真实观测，已有观测的身份位置不得被邻近候选抢占。
+    assigned={(i,c,used[mapping[c,i,k]]):k for c,i,k in still if (c,i,k) in mapping}
     extra=[]
     conflict=0
     for ch,group in votes.items():
@@ -103,6 +105,9 @@ def assign(used,still,obs,r,xyz,poses,cams,mapping,chains,gate):
             conflict+=1
             continue
         pt,n=counts.most_common(1)[0]
+        if any((i,c,pt) in assigned and assigned[i,c,pt]!=k for _,(c,i,k),_ in group):
+            conflict+=1
+            continue
         if n<2 or (ch in labels and labels[ch]!=pt):
             continue
         labels[ch]=pt
@@ -177,7 +182,7 @@ def localize(labels,chains,obs,r,xyz,poses,gate):
         if len(vals)<6:
             continue
         data=np.asarray(vals)
-        keys,counts=np.unique(data[:,:2],axis=0,return_inverse=True,return_counts=False)
+        _,counts=np.unique(data[:,:2],axis=0,return_inverse=True)
         one=np.bincount(counts)[counts]==1
         data=data[one]
         cs,pt,idx=data[:,:3].astype(int).T
