@@ -39,7 +39,8 @@ class Auditor:
         cfg = self.cfg
         frame_id, index = divmod(self.frames, len(cfg["cameras"]))
         c = cfg["cameras"][index]
-        nominal = cfg["start_ns"] + cfg["period_ns"]*frame_id
+        nominal = (c["timestamps_ns"][frame_id] if "timestamps_ns" in c else
+                   cfg["start_ns"] + cfg["period_ns"]*frame_id)
         for r in (row, ref):
             require(r["frame_id"] == frame_id and r["camera_id"] == c["camera_id"], "图像关联键错误")
         require(row["timestamp_ns"] == nominal, "采集时间错误")
@@ -110,9 +111,11 @@ class Auditor:
             self.visible += int(p["visible"])
         if not lost and not c["noise_dn"] and not c["glare"] and (
                 c["samples"] == 1 or c["exposure_ns"] == 0):
-            require(np.all(pixels[occupied] == 20) and np.all(pixels[blocked] == 130),
-                    "几何支持域与原图灰度不一致")
-            if all(face["dn"] != 20 for face in cfg["aircraft"]["surfaces"]):
+            require(np.all(pixels[blocked] == 130), "矩形遮挡区域不一致")
+            # 贴图保留原始灰度，实拍背景也可能包含与理想黑点相同的灰度。
+            if "textures" not in cfg.get("assets", {}):
+                require(np.all(pixels[occupied] == 20), "圆点灰度与几何支持域不一致")
+            if not cfg.get("assets") and all(face["dn"] != 20 for face in cfg["aircraft"]["surfaces"]):
                 require(np.array_equal(pixels == 20, occupied), "原图中的黑点未被完整记录")
         self.frames += 1
         self.drops += int(lost)

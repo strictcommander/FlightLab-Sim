@@ -53,26 +53,52 @@ def readonly(root):
     root.chmod(0o500)
 
 
-def prepare(cfg):
+def load_images(cfg, folder, archive=None):
+    """私有素材相对于配置目录。归档写出解码后的原尺寸无损图。"""
+    images = {}
+    for kind, refs in cfg.get("assets", {}).items():
+        require(kind in {"textures", "backgrounds"} and refs, "素材类型错误或为空")
+        images[kind] = {}
+        for name, file in refs.items():
+            require(re.fullmatch(r"[A-Za-z0-9_-]+", name), "素材名称无效")
+            src = (folder / file).resolve(strict=True)
+            require(src.is_relative_to(folder.resolve()) and src.is_file(), "素材应位于配置目录内")
+            img = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
+            require(img is not None and img.dtype == np.uint8 and img.ndim == 2,
+                    "素材必须是单通道 8 位图")
+            images[kind][name] = img
+            if archive is not None:
+                target = archive / kind / (name + ".png")
+                target.parent.mkdir(exist_ok=True)
+                ok, data = cv2.imencode(".png", img, [cv2.IMWRITE_PNG_COMPRESSION, 2])
+                require(ok, "素材编码失败")
+                with target.open("xb") as f:
+                    f.write(data.tobytes())
+                require(np.array_equal(cv2.imread(str(target), -1), img), "素材归档不一致")
+                refs[name] = target.relative_to(archive).as_posix()
+    return images
+
+
+def prepare(cfg, images=None):
     def fields(obj, required, optional=()):
         extra = set(obj) - set(required) - set(optional)
         missing = set(required) - set(obj)
         require(not extra and not missing, f"配置字段不符，多出 {sorted(extra)}，缺少 {sorted(missing)}")
 
-    fields(cfg, ("seed", "frame_count", "period_ns", "start_ns", "trajectory", "aircraft", "cameras"))
-    fields(cfg["aircraft"], ("surfaces", "markers", "symmetric"))
+    fields(cfg, ("seed", "frame_count", "period_ns", "start_ns", "trajectory", "aircraft", "cameras"), ("assets",))
+    fields(cfg["aircraft"], ("surfaces", "markers", "symmetric"), ("texture_camera",))
     for face in cfg["aircraft"]["surfaces"]:
-        fields(face, ("name", "vertices_m", "dn"), ("paint",))
+        fields(face, ("name", "vertices_m", "dn"), ("paint", "texture", "group"))
     for marker in cfg["aircraft"]["markers"]:
         fields(marker, ("surface", "point_id", "xyz_b_m", "radius_m"))
     for knot in cfg["trajectory"]:
         fields(knot, ("t_ns", "xyz_m", "rpy_rad", "v_m_s", "rpy_rate_rad_s"))
     for cam in cfg["cameras"]:
         fields(cam, (*CAL_KEYS, "samples", "offset_ns", "jitter_ns", "noise_dn", "drop_probability",
-                     "drop_frames", "occluders", "glare"))
+                     "drop_frames", "occluders", "glare"), ("timestamps_ns",))
         require(all(0 <= f < cfg["frame_count"] for f in cam["drop_frames"]), "指定的丢帧序号越界")
         require(re.fullmatch(r"[A-Za-z0-9_-]+", cam["camera_id"]), "相机编号不是合法目录名")
-    engine = Engine(cfg)
+    engine = Engine(cfg, **(images if images is not None else {}))
     expected = [{k: c[k] for k in CAL_KEYS} for c in cfg["cameras"]]
     require(engine.calibration == expected, "标定输入字段不匹配")
     return engine
@@ -90,12 +116,13 @@ def paths(case):
     return case / "public", case / "truth", case / "private"
 
 
-def generate(case, cfg):
-    engine = prepare(cfg)
+def generate(case, cfg, folder):
+    cfg = copy.deepcopy(cfg)
     public, truth, private = paths(case)
     case.mkdir()
     for directory in (public, truth, private):
         directory.mkdir()
+    engine = prepare(cfg, load_images(cfg, folder, private))
     for cam in engine.calibration:
         (public / "images" / cam["camera_id"]).mkdir(parents=True)
     save(private / "config.json", cfg)
@@ -124,7 +151,7 @@ def generate(case, cfg):
 def replay(case):
     public, truth, private = paths(case)
     cfg = load(private / "config.json")
-    engine = prepare(cfg)
+    engine = prepare(cfg, load_images(cfg, private))
     require(load(public / "calibration.json") == {"schema": SCHEMA, "cameras": engine.calibration},
             "标定文件不一致")
     require(load(truth / "markers.json") == {"schema": SCHEMA, "markers": engine.markers},
@@ -152,6 +179,9 @@ def scenarios(args):
     if args.cameras is not None:
         require(2 <= args.cameras <= len(cfg["cameras"]), "相机数量超出配置范围")
         cfg["cameras"] = cfg["cameras"][:args.cameras]
+        if "backgrounds" in cfg.get("assets", {}):
+            bg = cfg["assets"]["backgrounds"]
+            cfg["assets"]["backgrounds"] = {c["camera_id"]: bg[c["camera_id"]] for c in cfg["cameras"]}
     if args.command == "generate":
         yield "capture", cfg
         return
@@ -222,7 +252,7 @@ def main():
         print("离线演示", root / "compare.html")
     else:
         for name, cfg in scenarios(args):
-            result = generate(root / name, cfg)
+            result = generate(root / name, cfg, args.config.resolve().parent)
             record["cases"].append(name)
             print(name, result["images"], "张原图，", result["dropped"], "次丢帧", flush=True)
     record.update(completed_bjt=now().isoformat(), elapsed_s=time.perf_counter()-timer)
