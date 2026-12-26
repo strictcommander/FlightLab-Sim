@@ -219,6 +219,10 @@ def main():
     p.add_argument("clean", type=Path)
     p.add_argument("perturbed", type=Path)
     p.add_argument("--output", type=Path, default=Path(os.getenv("SIM_OUTPUT", HERE / "runs")))
+    p = sub.add_parser("scene", help="制作含机体模型的生成端私有预览")
+    p.add_argument("directories", nargs="+", type=Path)
+    p.add_argument("--first-frame", nargs="+", type=int)
+    p.add_argument("--output", type=Path, default=Path(os.getenv("SIM_OUTPUT", HERE / "runs")))
     sub.add_parser("verify").add_argument("directory", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
@@ -246,7 +250,12 @@ def main():
                   python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
                   opencv=cv2.__version__, cases=[])
     save(root / "START.json", record)
-    if args.command == "preview":
+    if args.command == "scene":
+        from field_view import export
+        starts = args.first_frame if args.first_frame is not None else [0]*len(args.directories)
+        export(args.directories, starts, root / "scene.html", SCHEMA, load, load_images)
+        print("私有场景预览", root / "scene.html")
+    elif args.command == "preview":
         from preview import compare
         compare(args.clean, args.perturbed, root / "compare.html", SCHEMA)
         print("离线演示", root / "compare.html")
