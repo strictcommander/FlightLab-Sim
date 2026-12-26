@@ -1,0 +1,9 @@
+# 仅允许发布生成器、说明与独立教学配置，采集和私有配置留在运行机。
+*
+!.gitignore
+!README.md
+!requirements.txt
+!engine.py
+!integrity.py
+!simulate.py
+!example.json
