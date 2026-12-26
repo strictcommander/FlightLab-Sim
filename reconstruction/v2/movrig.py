@@ -165,9 +165,10 @@ def cycles(stereo,tr,obs,r,a,b):
     xyz,ok=triangulate(xy[:,:2],xy[:,2:],r,a,b)
     ok&=np.abs(d)<3
     # 同一图像观测只能有一个身份。有竞争的边需另一时刻再独立验证。
+    feasible=ok.copy()
     for j in (1,2):
         _,idx=np.unique(rows[:,[0,j]],axis=0,return_inverse=True)
-        count=np.bincount(idx,weights=ok)
+        count=np.bincount(idx,weights=feasible)
         ok&=count[idx]==1
     return rows,xyz,d,ok
 
