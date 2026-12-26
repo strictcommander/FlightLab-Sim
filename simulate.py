@@ -88,7 +88,7 @@ def prepare(cfg, images=None):
     fields(cfg, ("seed", "frame_count", "period_ns", "start_ns", "trajectory", "aircraft", "cameras"), ("assets",))
     fields(cfg["aircraft"], ("surfaces", "markers", "symmetric"), ("texture_camera",))
     for face in cfg["aircraft"]["surfaces"]:
-        fields(face, ("name", "vertices_m", "dn"), ("paint", "texture", "group"))
+        fields(face, ("name", "vertices_m", "dn"), ("paint", "texture", "group", "uv_px"))
     for marker in cfg["aircraft"]["markers"]:
         fields(marker, ("surface", "point_id", "xyz_b_m", "radius_m"))
     for knot in cfg["trajectory"]:

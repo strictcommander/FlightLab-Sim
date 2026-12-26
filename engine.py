@@ -190,6 +190,9 @@ class _TextureCamera:
         _check((p[:, 2] > 0).all(), "机体点在纹理相机后方")
         x, y = _brown(p[:, 0]/p[:, 2], p[:, 1]/p[:, 2], self.dist)
         u, v = (np.column_stack((x, y)) @ self.K[:2, :2].T + self.K[:2, 2]).T
+        return self.bilinear(index, u, v)
+
+    def bilinear(self, index, u, v):
         a = self.images[index]
         h, w = a.shape
         _check(((u >= 0) & (u <= w-1) & (v >= 0) & (v <= h-1)).all(),
@@ -264,6 +267,16 @@ class _Face:
         _check(np.max(np.abs((self.v-self.v[0]) @ self.normal)) < 1e-10
                and (self.v @ self.inward.T >= self.border - 1e-10).all(),
                "面必须是顶点有序的凸平面")
+        self.uv = None
+        if "uv_px" in cfg:
+            _check(self.texture is not None and len(self.v) == 3, "逐顶点纹理坐标只适用于带纹理的三角面")
+            uv = _array(cfg["uv_px"], (3, 2))
+            h, w = camera.images[self.texture].shape
+            _check(((uv >= 0) & (uv <= [w-1, h-1])).all(), "三角面纹理顶点越界")
+            # 在机体系中求仿射纹理梯度。逐条相机射线求三维交点后再插值。
+            plane = np.stack([self.v[1]-self.v[0], self.v[2]-self.v[0], self.normal])
+            grad = np.linalg.solve(plane, np.vstack([uv[1:]-uv[0], np.zeros(2)]))
+            self.uv = (uv[0], grad, camera)
         self.dots = []
 
     def place(self, index, p, radius):
@@ -327,8 +340,13 @@ class _Face:
         if (self.paint == "positive" and num >= 0) or (self.paint == "negative" and num <= 0):
             return
         if self.texture is not None:
-            if tex is not None:
-                tex[ids] = self.texture
+            if tex is not None and len(ids):
+                if self.uv is None:
+                    tex[ids] = self.texture
+                else:
+                    start, gradient, camera = self.uv
+                    u, v = (start + (p-self.v[0]) @ gradient).T
+                    dn[ids] = camera.bilinear(self.texture, u, v)
             if support:
                 self.mark_texture(p, ids, owner)
             return
