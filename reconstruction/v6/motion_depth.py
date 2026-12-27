@@ -242,3 +242,60 @@ def export_motion(out,views,tables):
     for suffix in ("csv","npz","json"):
         (out/("motion_depth."+suffix)).chmod(0o400)
     return metrics
+
+
+def display_source(folder, meta, count, rig, poses):
+    """核对原始测量表的视图来源和坐标系，按本次相机索引排列显示组。"""
+    from material import _rays
+    folder=Path(folder)
+    summary_data=json.loads((folder/"motion_depth.json").read_text(encoding="utf8"))
+    source=summary_data["frames"]
+    report=summary_data["report"]
+    with np.load(folder/"motion_depth.npz",allow_pickle=False) as raw:
+        if set(raw.files)!=set(_FIELDS) or any(raw[k].dtype!=np.dtype(dtype) for k,(dtype,_) in _FIELDS.items()):
+            raise ValueError("时序测深明细字段不符")
+        a=gather([{k:raw[k] for k in _FIELDS}])
+    eligible=set(int(j) for j in meta["train"]) if count==meta["blind"] else set(range(len(meta["frames"])))
+    solved=sorted(eligible.intersection(poses))
+    marks=meta["frames"]
+    slots={i:k for k,i in enumerate(solved)}
+    if len({(v["c"],v["i"]) for v in source})!=len(source) or len(source)!=report["views"]:
+        raise ValueError("时序测深视图重复或计数不符")
+    mark=np.where(a["verified"],1,np.where(a["checked"],2,3))
+    groups=[]
+    loc=0
+    for v in source:
+        c,i,f=v["c"],v["i"],v["frame"]
+        if not 0<=c<count or i not in slots or marks[i]!=f:
+            raise ValueError("来源视图不属于当前建图分区")
+        if ("reason" in v)==("counts" in v):
+            raise ValueError("测量结果或未决原因不明")
+        if "reason" in v:
+            continue
+        idx=slots[i]
+        if idx<2 or idx+2>=len(solved):
+            raise ValueError("缺少前后复核时刻")
+        neighbors=[marks[solved[idx+d]] for d in (-1,1,-2,2)]
+        n=v["counts"]["located"]
+        if n<0 or v["frames"]!=neighbors:
+            raise ValueError("视图顺序或测量数有误")
+        row=slice(loc,loc+n)
+        if not (np.all(a["frame"][row]==f) and np.all(a["camera"][row]==c)
+                and np.all(a["neighbors"][row]==np.asarray(neighbors))):
+            raise ValueError("测量顺序与视图不符")
+        if (v["counts"]["accepted"]!=int(a["verified"][row].sum()) or
+                v["counts"]["checkable"]!=int(a["checked"][row].sum())):
+            raise ValueError("逐图复核结果与明细不符")
+        if n==0:
+            continue
+        # 依照调用者传入的位姿正向回到相机系，不能以不同批次拟合或平移对齐点云。
+        R,t=poses[i]
+        camera=(a["xyz"][row]@R.T+t)@rig["R"][c].T+rig["t"][c]
+        rays=_rays(a["xy"][row],rig["K"][c],rig["dist"][c])
+        if not np.allclose(camera,rays*a["depth"][row,None],rtol=1.e-8,atol=1.e-8):
+            raise ValueError("测深坐标与本批模型不一致")
+        groups.append(dict(name=str(meta["streams"][c]["id"]),frame=f,start=loc,stop=loc+n))
+        loc+=n
+    if loc!=len(mark) or loc!=report["counts"]["located"] or report["counts"]["accepted"]!=int(a["verified"].sum()):
+        raise ValueError("测深分母与明细长度不一致")
+    return groups, a["xyz"], mark

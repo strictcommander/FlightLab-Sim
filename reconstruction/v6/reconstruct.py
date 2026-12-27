@@ -67,7 +67,7 @@ def algorithm(stage, hold_camera=3):
         ids = block("identity", ["identity.py", fixed, spots, geometry], 1, 2650)
         local = block("local_surface", [
             "local_surface.py", fixed, spots, ids / "identity.npz", evidence], 1, 3250)
-        release = block("release", ["release.py", fixed, ids, geometry, depth, local], 1, 4000)
+        release = block("release", ["release.py", fixed, ids, geometry, depth, local, material], 1, 4000)
         if phase == "fold":
             return dict(model=fixed, geometry=geometry, local_surface=local, release=release, depth=depth,
                         links=links, identities=resolved)

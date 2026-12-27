@@ -64,7 +64,7 @@ def _payload(file, key, data):
     file.write('</script>\n')
 
 
-def build(out, mesh_path, xyz, ids, views, meta, depth_points, proof):
+def build(out, mesh_path, xyz, ids, views, meta, depth_points, proof, motion):
     """写入新建的 viewer.html 或指定的 HTML 文件，返回绝对路径。
 
     机体坐标与长度沿用输入相对尺度。每个视图的 uv 应和 ids 等长同序。
@@ -115,11 +115,20 @@ def build(out, mesh_path, xyz, ids, views, meta, depth_points, proof):
     model = dict(proof=proof,origin=origin,scale=radius,depth=(d-origin)/radius,primary=axes,ids=[str(i) for i in ids], xyz=xyz, points=(xyz-origin)/radius, views=desc,
                  face_count=len(f), only_envelope=int((q == 0).sum()), full_stereo=int((q == 1).sum()),
                  meta=meta)
+    groups, samples, marks=motion
+    if samples.shape!=(len(marks),3) or not np.isfinite(samples).all() or not np.isin(marks,[1,2,3]).all():
+        raise ValueError("时序测深坐标或状态无效")
+    projected=((samples-origin)/radius).astype('<f4')
+    if not np.isfinite(projected).all():
+        raise ValueError("时序测深坐标超出显示范围")
+    model["motionViews"]=groups
     encoded = _json(model)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open('x', encoding='utf-8', newline='\n') as file:
         file.write(_PAGE)
         file.write('<script type="application/json" id="dataset">' + encoded + '</script>\n')
+        _payload(file, 'motionPoints', projected.tobytes())
+        _payload(file, 'motionState', marks.astype('u1').tobytes())
         _payload(file, 'positions', ((v-origin)/radius).astype('<f4').tobytes())
         _payload(file, 'faces', f.astype('<u4').tobytes())
         _payload(file, 'confidence', np.rint(q*255).astype('u1').tobytes())
@@ -197,6 +206,13 @@ dialog p{font-size:13px;margin-top:12px;color:#c1cfdb}
 #proofGrid div{font:12px/1.6 Consolas,monospace;overflow-wrap:anywhere;margin-top:9px;color:#c2d9e6}
 #proofText{margin:14px 0;font-variant-numeric:tabular-nums}
 #proofGrid .low{color:#ffbd7c}
+.motionPanel{border-top:1px solid var(--edge);background:var(--panel);padding:9px 18px;font-size:13px}
+.motionPanel .line{gap:6px 8px}.motionPanel label{color:var(--ink);font-weight:600}
+.motionPanel select,.motionPanel button{min-height:32px;padding:3px 8px}
+.motionPanel output{font-size:12px;color:#bed0dd}
+.motionKey{padding-top:6px;font-size:12px;color:#bed0dd}
+.motionKey span{display:inline-block;margin-right:10px;white-space:nowrap}
+@media(max-width:650px){.motionPanel{padding:9px 13px}.motionPanel select{max-width:43vw}.motionPanel output{max-width:100%}}
 </style></head>
 <body><div id="stage">
 <header><div class="title"><h1>飞机重建 · v6</h1><span id="count" class="summary"></span></div>
@@ -211,6 +227,16 @@ dialog p{font-size:13px;margin-top:12px;color:#c1cfdb}
 <span class="note">拖动旋转 · 滚轮缩放 · Shift 拖动平移</span><span id="evidence" class="tip"></span>
 </div>
 <div class="legend"><div class="line"><span><i></i>仅轮廓包络</span><span><i style="background:#47c6ba"></i>多视图纹理支持</span></div><div class="line"><button id="normals" title="查看两组原片独立支持的局部法线" aria-pressed="false">局部法线</button><button id="scope" aria-pressed="false" title="切换全部黑点或只看当前图上有直接观测的点">仅本图实测</button></div></div>
+<div class="motionPanel" aria-label="时序测深">
+<div class="line"><label for="motionKind">时序测深</label>
+<select id="motionKind"><option value="0">隐藏</option><option value="1">■ 通过</option><option value="2">× 矛盾</option><option value="3">○ 未决</option><option value="4">全部状态</option></select>
+<select id="motionView" aria-label="测量来源"><option value="-1">全部来源</option></select>
+<button id="motionFit" title="保持方向，显示原模型和本组全部测量">看全</button>
+<output id="motionCount" aria-live="polite"></output></div>
+<div id="motionKey" class="motionKey" hidden><span style="color:#8dd9ff">■ 通过</span>
+<span style="color:#ff9488">× 矛盾</span><span style="color:#e2b7ff">○ 未决</span>
+<span>含背面，每个符号代表一次测量</span></div>
+</div>
 </section>
 <section><div class="toolbar"><h2>原片对照</h2><div class="group">
 <button id="prev" aria-label="前一张">‹</button><select id="frame" aria-label="选择画面"></select><button id="next" aria-label="后一张">›</button>
@@ -226,6 +252,7 @@ dialog p{font-size:13px;margin-top:12px;color:#c1cfdb}
 <table><tbody id="summary"></tbody></table>
 <p>三维位置和长度使用相对单位。方向标取自同一重建机体系，不指定哪根轴指向机头。</p>
 <p>局部法线来自两组不同时间的原片。蓝色短线从第一组单独测得的局部位置沿法线画出，长度只为显示方向。未通过两组核对的点不显示法线，保留原三维坐标。</p>
+<p>时序测深用同机前后各一个时刻估计纹理点深度，再用两个更远时刻复核。蓝方块表示复核通过，红叉表示与观测矛盾，紫圈表示缺少可用的复核观测。点位都沿用本次建图的位姿，不能算作留出试验。没有符号的位置缺少这项测量。同一点可能在数帧中重复出现，来源选择与右侧画面相互独立。</p>
 <p>金色小点是多视图独立测深的空间位置。测深点与黑点都透视显示，包含背面。青色深浅表示一个三角面中获得三视图纹理支持的顶点比例。黑点按多机重复观测和身份冲突单独判定。灰色面只表示轮廓交集的外包络，无法据此确认背面、凹陷或被遮挡处的真实形状。</p>
 <p>主平面由三维网格的分布自动确定。跟随原片方向时，左边采用同一方向的正交视图，右边保留相机透视和畸变。</p>
 <p>对照模式只显示该画面有实测位置的点。切换到预测可查看所有落在图内的位置。观测缺失时不会补点。预测是所选相机对重建点的投影，可能受到遮挡。像素中心从左上角 (0, 0) 起算，向右和向下为正。图像压缩不参与坐标或误差计算。</p>
@@ -372,6 +399,86 @@ function tag(ctx,x,y,label,w,h){
  const a=Math.min(w-tw-13,Math.max(4,x+11)),b=Math.max(4,Math.min(h-24,y-23));
  ctx.fillStyle='#12202bee';ctx.fillRect(a,b,tw+10,21);ctx.fillStyle='#ffe1ab';ctx.fillText(label,a+5,b+15);
 }
+const temporalLayer=(()=>{
+// 单机时序测深点不参与网格绘制和黑点命中测试。独立选择来源，不改变右侧原片。
+const motionKind=$('motionKind'),motionView=$('motionView'),motionFit=$('motionFit');
+const samples=decode('motionPoints',Float32Array),flags=decode('motionState',Uint8Array);
+const symbols=['','#8dd9ff','#ff9488','#e2b7ff'],counts=[0,0,0,0];
+let first=0,stop=0,kind=0,activeCount=0,bound=1;
+if(samples.length!==3*flags.length)throw Error('时序测深位置和状态数不同');
+for(const state of flags){
+ if(state<1||state>3)throw Error('时序测深状态无效');
+ counts[state]++;
+}
+let cursor=0;
+model.motionViews.forEach((v,i)=>{
+ if(v.start!==cursor||v.stop<=v.start||v.stop>flags.length)throw Error('时序视图下标异常');
+ motionView.add(new Option(v.name+' · 第 '+v.frame+' 帧',String(i)));
+ cursor=v.stop;
+});
+if(cursor!==flags.length)throw Error('时序点分组不全');
+for(const [label,n] of [['通过',1],['矛盾',2],['未决',3]]){
+ addRow('时序测深 · '+label,number(counts[n])+' 次');
+ motionKind.options[n].disabled=counts[n]===0;
+}
+motionKind.disabled=!flags.length;
+motionView.disabled=true;
+motionFit.disabled=true;
+$('motionCount').textContent=flags.length?'共 '+number(flags.length)+' 次':'没有可定位的观测';
+function selectMotion(){
+ kind=Number(motionKind.value);
+ const choice=Number(motionView.value),source=choice<0?{start:0,stop:flags.length}:model.motionViews[choice];
+ first=source.start;stop=source.stop;bound=1;activeCount=0;
+ if(kind){
+  for(let i=first;i<stop;++i){
+   if(kind!==4&&flags[i]!==kind)continue;
+   bound=Math.max(bound,Math.hypot(samples[3*i],samples[3*i+1],samples[3*i+2]));
+   activeCount++;
+  }
+ }
+ motionView.disabled=!kind;
+ motionFit.disabled=!activeCount;
+ $('motionKey').hidden=!kind;
+ if(!kind)$('motionCount').textContent='共 '+number(flags.length)+' 次';
+ requestDraw();
+}
+motionKind.onchange=selectMotion;
+motionView.onchange=selectMotion;
+motionFit.onclick=()=>{
+ Object.assign(modelView,{x:0,y:0,z:1/bound});
+ requestDraw();
+};
+function drawMotion(c,w,h,k,m){
+ if(!kind)return;
+ const rx=m.r[0],ry=m.r[1];
+ let shown=0;
+ c.save();c.lineWidth=1.45;
+ // 先画未决，最后画矛盾。重叠的状态可以单独查看。
+ for(const s of [3,1,2]){
+  if(kind!==4&&kind!==s)continue;
+  c.strokeStyle=symbols[s];c.fillStyle=symbols[s];c.beginPath();
+  for(let i=first;i<stop;++i){
+   if(flags[i]!==s)continue;
+   const a=samples[3*i],b=samples[3*i+1],d=samples[3*i+2];
+   const x=w*.5+m.x+k*(rx[0]*a+rx[1]*b+rx[2]*d);
+   const y=h*.5+m.y-k*(ry[0]*a+ry[1]*b+ry[2]*d);
+   if(x<0||y<0||x>=w||y>=h)continue;
+   shown++;
+   if(s===1){c.fillRect(x-1.6,y-1.6,3.2,3.2);}
+   else if(s===2){
+    c.moveTo(x-3,y-3);c.lineTo(x+3,y+3);
+    c.moveTo(x-3,y+3);c.lineTo(x+3,y-3);
+   }else{c.moveTo(x+2.5,y);c.arc(x,y,2.5,0,2*Math.PI);}
+  }
+  if(s!==1)c.stroke();
+ }
+ c.restore();
+ const value=activeCount?'画内 '+number(shown)+' / '+number(activeCount)+' 次':'本来源没有该状态的测量';
+ if($('motionCount').textContent!==value)$('motionCount').textContent=value;
+}
+
+return {draw:drawMotion};
+})();
 function draw3d(){
  const w=space.clientWidth,h=space.clientHeight;
  if(!w||!h)return;
@@ -387,6 +494,7 @@ function draw3d(){
    c.fillRect(x-size/2,y-size/2,size,size);
   }
  }
+ temporalLayer.draw(c,w,h,k,m);
  if(dotsOn){
   points.forEach((p,i)=>{
    if(observedOnly&&!have(views[frame].obs[i]))return;
@@ -601,7 +709,7 @@ function interact(elem,state,is3d){
  elem.addEventListener('wheel',e=>{
   e.preventDefault();
   const [u,v]=pos(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?elem.clientHeight:1);
-  const z=Math.max(.1,Math.min(128,state.z*Math.exp(-.0014*delta))),factor=z/state.z;
+  const z=Math.max(Math.min(.1,state.z),Math.min(128,state.z*Math.exp(-.0014*delta))),factor=z/state.z;
   state.x+=(u-elem.clientWidth/2-state.x)*(1-factor);
   state.y+=(v-elem.clientHeight/2-state.y)*(1-factor);
   state.z=z;requestDraw();

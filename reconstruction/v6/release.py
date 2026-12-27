@@ -49,7 +49,7 @@ def frame_choices(rows,poses,n):
     return common+single
 
 
-def build_view(out,geometry,r,x,p,q,uv,m,confirmed,n,stats,depth,residual,identity,local):
+def build_view(out,geometry,r,x,p,q,uv,m,confirmed,n,stats,depth,residual,identity,local,motion):
     ids=np.flatnonzero(confirmed)
     views=[]
     selected=frame_choices(q,p,n)
@@ -72,10 +72,10 @@ def build_view(out,geometry,r,x,p,q,uv,m,confirmed,n,stats,depth,residual,identi
         M,t=transform(r,p[i],c)
         views.append(dict(name=f"{m['streams'][c]['id']} · 第 {m['frames'][i]} 帧",
                           image=image(c,i,m),K=r['K'][c],dist=r['dist'][c],R=M,t=t,uv=obs[ids]))
-    return viewer.build(out,Path(geometry)/'mesh.npz',x[ids],ids,views,stats,depth,proof)
+    return viewer.build(out,Path(geometry)/'mesh.npz',x[ids],ids,views,stats,depth,proof,motion)
 
 
-def export(path,id_root,geometry,depth_root,local_root,out,m):
+def export(path,id_root,geometry,depth_root,local_root,material_root,out,m):
     r,x,pos,q,ref,anchor=load_map(path)
     n=m['blind'] if os.environ['PHASE']=='train' else len(m['streams'])
     with np.load(path,allow_pickle=False) as data:
@@ -126,7 +126,9 @@ def export(path,id_root,geometry,depth_root,local_root,out,m):
               '通过分时局部纹理核验的显示点':int((local['valid'] & tracks).sum()),
               '尺度依据':'视频未提供已知长度，仅报告相对尺度',
               '位姿定义':f'机体系方向取自第 {m["frames"][ref]} 帧，坐标轴不代表机头方向'}
-    build_view(out,geometry,r,x,pos,q,uv,m,tracks,n,metadata,depth,residual,identity,local)
+    from motion_depth import display_source
+    motion=display_source(material_root,m,n,r,pos)
+    build_view(out,geometry,r,x,pos,q,uv,m,tracks,n,metadata,depth,residual,identity,local,motion)
     write_json(out/'summary.json',metadata)
     with (out/'measurements.csv').open('x',newline='',encoding='utf-8') as f:
         w=csv.writer(f)
