@@ -1,4 +1,5 @@
 // 窗口与成像进程只用 WebView2 消息通道和匿名管道通信。
+import {Playback} from './playback.js'
 import {pack,controlsCheck,tick,exposureIssues,fmt,need} from './project.js'
 import {$,$$,button as btn,escape as esc,info,icon,estimates,pair,row,cameraTag,order} from './widgets.js'
 import {folder,links,stats,jobStatus} from './inspector.js'
@@ -34,6 +35,7 @@ export class Desktop{
   }
   expose(what){post('show',{which:what})}
   stop(){post('cancel')}
+  viewFrames(last){post('playback',{last})}
   choose(){post('choose')}
   validate(){
     const u=this.u,s=u.p.scene
@@ -94,8 +96,11 @@ export class Desktop{
       case 'progress':
         Object.assign(job,{done:x.done,total:x.total,detail:x.camera+'　帧号 '+x.index+'　'+Math.floor(100*x.done/x.total)+'%'})
         this.status();return
-      case 'error':
-        if(job.phase!=='running'){problem(x.message);return}
+      case 'recorded':
+        u.timeline.stop();this.replay=new Playback(x,()=>{post('releasePlayback');this.replay=null})
+        return
+      case 'error':problem(x.message);return
+      case 'renderError':
         job.phase='failed';job.detail=x.message;break
       case 'stopped':
         job.phase='stopped';job.detail='已停止，部分结果保留在原目录。';break

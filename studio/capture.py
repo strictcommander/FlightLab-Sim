@@ -105,7 +105,7 @@ def render_once(opts, dest):
         return
     argv = [opts.task, str(scene)]
     if opts.task == "preview":
-        argv += ["--camera", opts.camera, "--time", str(opts.time),
+        argv += ["--camera="+opts.camera, "--time", str(opts.time),
                  "--out", str(dest/"preview.png")]
     else:
         argv += ["--out", str(dest/"dataset")]

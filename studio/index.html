@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-example="yes">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data: https://frames.flightlab.local; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
 <title>飞行工坊 · 飞机运动测量</title>
 <link rel="stylesheet" href="studio.css">
 <script src="studio.js" defer></script>
@@ -74,6 +74,13 @@
   <div id="panelBottom"></div>
  </aside>
 </div>
+<section id="welcome" hidden>
+ <div><div class="brand">飞行工坊</div>
+ <h1>开始一次多机拍摄</h1>
+ <p>导入三维网格，设定方向和尺寸后即可贴点、编辑运动轨迹并布置相机。</p>
+ <div class="welcomeActions"><button class="primary" data-action="import">导入飞机模型</button><button class="line" data-action="open">打开已有工程</button></div>
+ <small>支持 GLB、glTF、STL、OBJ、PLY 和飞行工坊 FLS 工程</small></div>
+</section>
 <div id="toast" role="status" hidden></div>
 <div id="busy" hidden><div class="loader"></div><span id="busyText"></span></div>
 <dialog id="modal"><div class="dialogtitle"><h2></h2><button data-action="close" title="关闭"><i data-icon="close"></i></button></div><div id="dialogBody"></div><div id="dialogFoot"></div></dialog>

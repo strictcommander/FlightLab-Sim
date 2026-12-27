@@ -315,8 +315,11 @@ export class Viewport{
           const ring=this.markerRing
           ring.visible=true;ring.position.copy(p);ring.quaternion.copy(cam.quaternion);ring.scale.setScalar(Math.max(pt.r*1.5,8*pixel))
         }
-        if(focus||this.surface.exposed(pt.center,localView.clone().sub(pt.center).normalize()))
-          put(p,pt.m.id,focus?'#1e55c8':'rgba(29,50,77,.84)')
+        const visible=this.surface.exposed(pt.center,localView.clone().sub(pt.center).normalize())
+        if(focus&&!visible){
+          this.markerRing.visible=false
+          put(p,pt.m.id+' · 中心被遮挡','#885322')
+        }else if(visible)put(p,pt.m.id,focus?'#1e55c8':'rgba(29,50,77,.84)')
       }
     }
   }

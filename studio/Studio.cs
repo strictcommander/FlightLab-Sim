@@ -23,6 +23,7 @@ namespace FlightLab {
         string openFile;
         bool busy, dirty, stopping;
         Process renderer;
+        RecordedFrames playback;
         static JavaScriptSerializer Json(){
             return new JavaScriptSerializer { MaxJsonLength=536870912, RecursionLimit=64 };
         }
@@ -73,6 +74,8 @@ namespace FlightLab {
                 web.NavigationStarting+=(s,e)=>{if(!e.Uri.StartsWith(Origin,StringComparison.Ordinal))e.Cancel=true;};
                 web.NewWindowRequested+=(s,e)=>{e.Handled=true;};
                 web.PermissionRequested+=(s,e)=>{e.State=CoreWebView2PermissionState.Deny;};
+                web.AddWebResourceRequestedFilter(RecordedFrames.RequestFilter,CoreWebView2WebResourceContext.Image,CoreWebView2WebResourceRequestSourceKinds.All);
+                web.WebResourceRequested+=(s,e)=>RecordedFrames.Serve(playback,web,e);
                 web.WebMessageReceived+=HandleMessage;
                 web.ProcessFailed+=(s,e)=>{
                     if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
@@ -140,11 +143,31 @@ namespace FlightLab {
             if(!Directory.Exists(path))throw new DirectoryNotFoundException("结果文件夹不存在。");
             Process.Start(new ProcessStartInfo{FileName=path,UseShellExecute=true});
         }
+        async Task Replay(bool recent){
+            string file;
+            if(recent){
+                if(last==null)throw new InvalidOperationException("本次还没有已完成的采集。");
+                file=Path.Combine(last,"dataset","manifest.json");
+            }else{
+                using(var dialog=new OpenFileDialog()){
+                    dialog.Title="选择已完成的采集清单";
+                    dialog.Filter="采集清单|manifest.json";
+                    dialog.InitialDirectory=Directory.Exists(target)?target:root;
+                    dialog.RestoreDirectory=true;
+                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    file=dialog.FileName;
+                }
+            }
+            var sequence=await Task.Run(()=>new RecordedFrames(file));
+            playback=sequence;
+            Send(new {type="recorded",name=sequence.name,views=sequence.views});
+        }
         async void HandleMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
             if(!e.Source.StartsWith(Origin,StringComparison.Ordinal))return;
+            string cmd=null;
             try{
                 var d=Json().Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
-                string cmd=TextOf(d,"type");
+                cmd=TextOf(d,"type");
                 switch(cmd){
                     case "ready":
                         Send(new {type="folder",path=target});
@@ -157,6 +180,8 @@ namespace FlightLab {
                     case "save": Save(d);return;
                     case "choose": if(!busy)PickFolder();return;
                     case "show": Reveal(TextOf(d,"which"));return;
+                    case "playback": await Replay(Convert.ToBoolean(d["last"]));return;
+                    case "releasePlayback": playback=null;return;
                     case "cancel":
                         if(busy&&renderer!=null&&!renderer.HasExited&&MessageBox.Show(this,"停止当前成像？未完成的输出会保留，不能当作完整采集。","停止本次成像",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
                             if(renderer!=null&&!renderer.HasExited){stopping=true;renderer.Kill();}
@@ -171,7 +196,11 @@ namespace FlightLab {
                         return;
                     default:throw new InvalidDataException("未知操作");
                 }
-            }catch(Exception ex){Problem(ex.Message);}
+            }catch(Exception ex){
+                if(cmd=="render"||cmd=="preview"||cmd=="prepare")
+                    Send(new {type="renderError",message=ex.Message});
+                else Problem(ex.Message);
+            }
         }
         async Task Run(string cmd,Dictionary<string,object> d){
             string exe=Path.Combine(root,"FlightRender","FlightRender.exe");

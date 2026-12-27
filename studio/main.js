@@ -6,6 +6,7 @@ import {Timeline} from './timeline.js'
 import {Panels} from './panels.js'
 import {Workspace} from './workspace.js'
 import {Desktop} from './desktop.js'
+import {markerMap} from './markerMap.js'
 import {$,$$,icon,num,two,button as btn,row,input,info,escape as esc,cameraTag} from './widgets.js'
 import {markRows,tools} from './inspector.js'
 import {say,dialog,confirm,problem,guarded,close,cancel,modal,work,occupied} from './dialog.js'
@@ -130,7 +131,7 @@ function typed(el){
 function help(){
   dialog('飞行工坊使用说明',`<div class="guide">
     <h3>从示例开始</h3><p>打开示例后直接播放。按住左键可向任意方向转动视角，用右键平移，滚轮缩放。点上方的机腹或俯视查看两面。</p>
-    <h3>飞机与标记</h3><p>在飞机页导入网格，确定机头、机背、翼展和原点。布点页可选纯黑、黑底白圆或混合，点击重新布点。随机种子固定时布局可重复。表面单击可选点，清单列出机体毫米坐标。标记红色表示检查未通过。</p>
+    <h3>飞机与标记</h3><p>在飞机页导入网格，确定机头、机背、翼展和原点。布点页可选纯黑、黑底白圆或混合，点击重新布点。随机种子固定时布局可重复。点位图并排显示两面。单击圆点可选点，清单列出机体毫米坐标。标记红色表示检查未通过。</p>
     <h3>轨迹和相机</h3><p>拖动时间轴，按 K 在两帧间插入位姿。选择菱形，拖动彩色轴或旋转环。拖动菱形可改时间。相机页能拖动光心和目标点，镜头主点以左上像素中心为 (0,0)。每台相机使用共同帧数，帧率和开拍时刻可以独立设置。</p>
     <h3>保存和输出</h3><p>Ctrl S 另存独立工程，Ctrl O 重开。小图显示曝光中点的几何预览。精确预览和数据生成使用同一套成像程序。原图和标定可用于求解，含答案的真值和场景输入须单独保管。</p>
     <h3>快捷键</h3><p>空格 播放　← → 逐帧　F 适合窗口　I 点号　Tab 展开主视区　Esc 退出贴点　Ctrl Z 撤销　Ctrl Y 重做</p>
@@ -150,7 +151,14 @@ function resize(all){
     all?'resizeAll':'resizeActive','应用')
 }
 async function run(action){
-  const [id,arg]=action.split(':'),s=project(),l=u.p.layout
+  const [id,arg]=action.split(':')
+  if(!u.p){
+    if(id==='open'||id==='import')return u.workspace.ask(id)
+    if(id==='importApply')return u.workspace.applyImport()
+    if(id==='close')close()
+    return
+  }
+  const s=project(),l=u.p.layout
   switch(id){
     case 'tab':tab(arg);break
     case 'close':close();break
@@ -194,6 +202,7 @@ async function run(action){
       change(()=>{s.markers=marks;u.selected=null;u.mode=null;u.v.options.points=true})
       say('已布置 '+marks.length+' 个标记。');break
     }
+    case 'map':return markerMap(u,arg)
     case 'marklist':
       dialog('标记清单 · 机体坐标 / mm',
         (s.markers.length?markRows(u.v.report):info('当前工程尚未贴点。'))+
@@ -258,6 +267,10 @@ async function run(action){
     case 'zoomImage':$('.preview').classList.toggle('pixels');break
     case 'start':u.desktop.start(arg);break
     case 'show':u.desktop.expose(arg);break
+    case 'openCapture':u.desktop.viewFrames(false);break
+    case 'viewCapture':u.desktop.viewFrames(true);break
+    case 'clipPrev':case 'clipNext':case 'clipFocus':case 'clipPlay':case 'prevGroup':case 'nextGroup':
+      u.desktop.replay.command(id,arg);break
     case 'cancel':u.desktop.stop();break
     default:throw Error('未配置的操作 '+id)
   }
@@ -292,7 +305,7 @@ function shortcuts(e){
 function bind(){
   document.addEventListener('click',guarded(e=>{
     const el=e.target.closest('button')
-    if(!el||!u.p||occupied()||el.disabled)return
+    if(!el||occupied()||el.disabled)return
     if(el.dataset.action)return run(el.dataset.action)
     if(el.dataset.view)return preset(el.dataset.view)
   }))
@@ -300,9 +313,8 @@ function bind(){
     if(e.target.closest('.monitor')&&!modal.open)return run('precision')
   }))
   document.addEventListener('change',guarded(e=>{
-    if(!u.p)return
     if(e.target.type==='file')return u.workspace.chosen(e.target.files)
-    typed(e.target)
+    if(u.p)typed(e.target)
   }))
   document.addEventListener('keydown',guarded(shortcuts))
   document.addEventListener('dragover',e=>{
@@ -338,7 +350,12 @@ async function startup(){
   u.desktop=new Desktop(u,u.h,{header,refresh,open:buf=>u.workspace.open(buf)})
   u.workspace=new Workspace(u,u.h,key=>tab(key,true))
   bind()
-  await u.workspace.demo()
+  u.hasExample=document.documentElement.dataset.example==='yes'
+  if(u.hasExample)await u.workspace.demo()
+  else{
+    $('#busy').hidden=true;$('#welcome').hidden=false
+    $('header.top').inert=true;$('#desktop').inert=true
+  }
   u.desktop.ready()
 }
 startup().catch(e=>{

@@ -1,0 +1,6 @@
+# 使用 Python 3.13 x64 独立环境构建 Windows 便携版本。
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+pyinstaller==6.17.0
+pyinstaller-hooks-contrib==2026.11
+setuptools==80.10.2

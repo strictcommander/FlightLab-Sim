@@ -11,13 +11,13 @@ const sub=(text)=>'<div class="sub">'+text+'</div>'
 const disable=b=>b?'disabled':''
 const countTag=x=>`<span class="count">${esc(x)}</span>`
 const hint=(msg)=>`<p class="hint">${esc(msg)}</p>`
-function model({p,v,mode}){
+function model({p,v,mode,hasExample}){
   const m=v.surface.mesh,b=p.body,size=m.bb.size
   return [section('当前模型',
     `<div class="model-name">${icon('box',22)}<div><b>${esc(p.source.name)}</b><span>${p.source.credit?esc(p.source.credit)+'　':''}${order(m.idx.length/3)} 个三角面</span></div></div>`+
     (p.source.origin?hint(p.source.origin):'')+
     pair('机长 × 翼展 × 高度',size.map(x=>fmt(x*1000,1)).join(' × ')+' mm')+
-    row(btn('import','导入模型','import','soft grow'),btn('demo','打开示例','book','line grow'))+
+    row(btn('import','导入模型','import','soft grow'),(hasExample?btn('demo','打开示例','book','line grow'):''))+
     hint('支持 GLB、glTF、STL、OBJ、PLY。可直接拖入模型。'))+
     section('尺寸与方向',num('body.width','横向总宽',b.width*1000,'mm')+
       two(select('nose','机头指向',b.nose,axes),select('up','机背指向',b.up,axes))+
@@ -46,7 +46,7 @@ function marks({p,v,selected,mode}){
       row(btn('moveMark','重新定位','focus','line grow'+state(mode,'relocate')),btn('deleteMark','移除','remove','line danger')),
       btn('clearSelect','','close','mini','title="取消选中"'),'selected')
   }
-  return [`<div class="mark-count"><div>${styleIcon('black')}黑点 <b>${all.length-W}</b></div><div>${styleIcon('white_on_black')}白芯 <b>${W}</b></div>${btn('marklist','清单','list','text')}</div>`+
+  return [`<div class="mark-count"><div>${styleIcon('black')}黑点 <b>${all.length-W}</b></div><div>${styleIcon('white_on_black')}白芯 <b>${W}</b></div>${btn('map:vertical','点位图','layout','text')}</div>`+
     detail+
     section('标记类型','<div class="segments">'+choices+'</div>'+
       (l.style!=='black'?`<div class="fields ${both?'duo':''}">${num('layout.inner','白芯 / 外径',l.inner*100,'%')}${both?num('layout.whiteFraction','白芯数量占比',l.whiteFraction*100,'%'):''}</div>`:'')
@@ -150,14 +150,15 @@ export function folder(path){
 }
 export function links(job){
   if(job.phase!=='finished'||job.action==='preview')return ''
-  return row(btn('show:root','打开目录','folder','line grow'),btn('show:input','场景','scene','line'))+
+  return (job.action==='render'?btn('viewCapture','回放本次原图','play','soft fill'):'')+
+    row(btn('show:root','打开目录','folder','line grow'),btn('show:input','场景','scene','line'))+
     (job.action==='render'?row(btn('show:raw','原图','photo','line grow'),job.plate?btn('show:calibration','标定','camera','line grow'):'',btn('show:truth','真值','list','line grow')):'')
 }
 function output({p,job,folder:target,lastJob}){
   const s=p.scene,w=exposureIssues(s)
   const previous=lastJob!==job&&lastJob?.phase==='finished'?section('上次完成的导出',`<div class="path">${esc(lastJob.path)}</div>`+links(lastJob)):''
   return [section('本次采集',stats(p)+(w.length?info(w[0],'warn'):'')+btn('prepare','仅导出场景与网格','scene','line fill',disable(job.phase==='running')))+
-    section('保存位置',folder(target))+
+    section('保存位置',folder(target)+btn('openCapture','打开已有采集清单','open','line fill'))+
     section('任务进度','<div id="outputProgress">'+jobStatus(job)+links(job)+'</div>')+previous+
     section('数据隔离',hint('raw 只含原图与采集清单。另拍标定板时，calibration 保存板图、估计参数和独立检查。input 含完整场景，truth 含答案，请与待测算法隔离。')),
     btn('export','生成数据','render','primary fill',disable(job.phase==='running'))]

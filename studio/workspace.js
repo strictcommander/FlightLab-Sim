@@ -12,6 +12,8 @@ export class Workspace{
   accept({p,mesh},dirty=false,example=false){
     this.history.open(p,mesh,dirty)
     this.ui.example=example
+    $('#welcome').hidden=true
+    $('header.top').inert=false;$('#desktop').inert=false
     this.reset(dirty?'model':'marks')
   }
   async open(data){
@@ -48,7 +50,7 @@ export class Workspace{
       '<h3>对齐原模型</h3>'+
       two(select('importNose','机头指向',gltf?'+Z':'+X',axes),select('importUp','机背指向',gltf?'+Y':'+Z',axes))+
       two(num('importWidth','设定横向总宽',1200,'mm'),num('importFaces','目标面数，0 保留全部',0,'',1))+
-      check('importKeep','沿用当前相机、采集设置和路径',true)+
+      (this.ui.p?check('importKeep','沿用当前相机、采集设置和路径',true):'')+
       info('以包围盒中心作为原点。新建工程只读取几何形状，不沿用当前标记。减面会改变采集网格，原文件保持不变。')+
       (m.idx.length>9e5?info('网格较大。若需要减面，可填写目标面数。受几何误差限制，实际面数可能高于目标。','warn'):'')
     dialog('导入飞机模型',html,cancel()+btn('importApply','新建工程','import','primary'))
@@ -60,7 +62,7 @@ export class Workspace{
     need(up[1]!==nose[1]&&width>0,'请使用不同的轴向并填写正的横向总宽。')
     need(Number.isInteger(t)&&(t===0||t>=4),'目标面数须填 0 或不小于 4 的整数。')
     const p=blankProject(name.replace(/\.[^.]+$/,'')+' 实验')
-    if(read('Keep')){p.scene=structuredClone(this.ui.p.scene);if(this.ui.p.plate)p.plate=structuredClone(this.ui.p.plate)}
+    if(this.ui.p&&read('Keep')){p.scene=structuredClone(this.ui.p.scene);if(this.ui.p.plate)p.plate=structuredClone(this.ui.p.plate)}
     p.scene.markers=[]
     Object.assign(p.body,{nose,up,width})
     await work('正在整理三角网格',async()=>{
