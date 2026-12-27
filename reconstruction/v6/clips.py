@@ -28,6 +28,11 @@ def manifest():
 
 def image(c, i, meta=None):
     d = manifest() if meta is None else meta
+    # 先排除负索引和布尔索引，否则 -1 会指向本应留出的最后一路或最后一帧。
+    for index, size in ((c, len(d["streams"])), (i, len(d["frames"]))):
+        if (isinstance(index, (bool, np.bool_)) or not isinstance(index, (int, np.integer))
+                or not 0 <= index < size):
+            raise ValueError("相机和时刻必须是采集范围内的非负整数")
     # 直接运行命令时也按冻结分区拒绝交叉读取图像。
     phase = os.environ["PHASE"]
     if phase == "bg" and i not in d["background"]:
