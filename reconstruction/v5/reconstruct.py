@@ -59,17 +59,18 @@ def algorithm(stage, hold_camera=3):
         masks = block("masks", ["fusion.py", "masks", model, spots, bg, 36], 6, 4850)
         material = block("material", ["fusion.py", "motion", model, masks], 3, 3100)
         evidence = block("photometric", ["photometric.py", material, model], 1, 3300)
-        geometry = block("surface", ["fusion.py", "surface", model, evidence, 456], 1, 4900)
-        depth = block("depth", ["corroborate.py", fixed, evidence, geometry], 1, 2600)
+        # 所有实验共用同一物体网格分辨率。只限制包络网格，原片检测和投影核验用原始分辨率。
+        geometry = block("surface", ["fusion.py", "surface", model, evidence, 256], 1, 5900)
+        depth = block("depth", ["corroborate.py", fixed, evidence, geometry], 1, 4500)
         ids = block("identity", ["identity.py", fixed, spots, geometry], 1, 2650)
         local = block("local_surface", [
             "local_surface.py", fixed, spots, ids / "identity.npz", evidence], 1, 3250)
-        release = block("release", ["release.py", fixed, ids, geometry, depth, local], 1, 3050)
+        release = block("release", ["release.py", fixed, ids, geometry, depth, local], 1, 4000)
         if phase == "fold":
             return dict(model=fixed, geometry=geometry, local_surface=local, release=release, depth=depth,
                         links=links, identities=resolved)
         camera_info = block("condition", ["observability.py", model], 1, 3150)
-        shape = block("geometry_audit", ["geometry_audit.py", geometry, depth, release], 1, 1600)
+        shape = block("geometry_audit", ["geometry_audit.py", geometry, depth, release], 1, 5050)
         tracks = block("track_audit", ["track_audit.py", model, release / "identity.npz", links], 1, 2600)
         return dict(model=fixed, geometry=geometry, release=release, depth=depth, links=links,
                     camera_info=camera_info, clock_check=clock, shape_check=shape, track_check=tracks,
@@ -79,7 +80,7 @@ def algorithm(stage, hold_camera=3):
     anon = stage("reserved", "held", ["partition.py", bg], 6, 6300)
     trial = stage("eval", "held_validation", [
         "validation.py", blind["model"], blind["release"] / "identity.npz", blind["geometry"] / "mesh.npz",
-        texture, dark, anon, bg], 4, 4100)
+        texture, dark, anon, bg], 4, 5300)
     diagnosis = stage("eval", "diagnosis", [
         "diagnose.py", blind["model"], trial / "validation.npz"], 1, 800)
     transfer = stage("eval", "crossview", ["crossview.py", blind["model"],
@@ -93,10 +94,10 @@ def algorithm(stage, hold_camera=3):
     four = solve("fold", limited / "texture", limited / "dark")
     independent = stage("eval", "fold_validation", [
         "fourfold.py", "check", four["model"], four["release"] / "identity.npz",
-        four["geometry"] / "mesh.npz", limited, anon, bg], 4, 4100)
+        four["geometry"] / "mesh.npz", limited, anon, bg], 4, 5300)
     for phase, group in (("train", blind), ("full", full), ("fold", four)):
         group["sightlines"] = stage(phase, phase + "_sightlines", [
-            "sightlines.py", group["model"], group["geometry"], group["release"] / "identity.npz"], 1, 2400)
+            "sightlines.py", group["model"], group["geometry"], group["release"] / "identity.npz"], 1, 4500)
     full["trajectory"] = stage("full", "full_trajectory", [
         "trajectory_view.py", full["model"], full["release"] / "identity.npz", bg], 1, 1600)
     comparisons = stage("eval", "held_views", ["held_view.py", independent], 1, 1150)

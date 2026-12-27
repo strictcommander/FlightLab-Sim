@@ -13,6 +13,8 @@ import numpy as np
 from scipy.optimize import linprog
 from scipy.spatial import cKDTree
 
+from ray_evidence import classify as _classify
+
 
 def _prepare(view):
     image, mask = np.asarray(view['image']), np.asarray(view['mask'])
@@ -31,8 +33,7 @@ def _prepare(view):
     if min(k[0, 0], k[1, 1]) <= 0 or not np.allclose(k[2], [0, 0, 1]) or k[0, 1] or k[1, 0]:
         raise ValueError('需要 OpenCV 零斜切针孔内参')
     return dict(image=image, mask=mask, R=r, K=k, t=t, d=d, C=-r.T @ t,
-                name=str(view['name']), complete=bool(view.get('complete', True)),
-                votes=np.asarray(view['votes'],float) if 'votes' in view else None)
+                name=str(view['name']), complete=bool(view.get('complete', True)))
 
 
 def _distort(x, y, d, jac=False):
@@ -131,31 +132,6 @@ def _mask(v, xyz, *, return_valid=False):
     return (state, valid) if return_valid else state
 
 
-def _classify(cams, xyz):
-    """任一确定背景可排除该位置，未知像素不投票。"""
-    vote = np.zeros(len(xyz), np.int32)
-    evidence = np.zeros(len(xyz))
-    probabilistic = all(v["votes"] is not None for v in cams)
-    live = np.arange(len(xyz))
-    domain = np.ones(len(xyz), bool)
-    for v in cams:
-        if not len(live):
-            break
-        s, valid = _mask(v, xyz[live], return_valid=True)
-        if v['complete']:
-            domain[live] &= valid
-        vote[live] += s == 255
-        if probabilistic:
-            evidence[live] += valid * np.where(s == 255,v['votes'][0],v['votes'][1])
-        vote[live[s == 0]] = -1
-        live = live[s != 0]
-    # 声明完整的视图共同决定可搜索的视场。越出该范围既不作前景，也不产生切割面。
-    if probabilistic:
-        domain &= evidence > 0
-    vote[~domain & (vote >= 0)] = 0
-    return vote
-
-
 def _coords(ids, shape, origin, pitch):
     return np.column_stack(np.unravel_index(ids, shape)) * pitch + origin
 
@@ -169,8 +145,6 @@ def _limit_boxes(cams,lo,hi,steps=64):
     rad=length*np.sqrt(3)*.5
     live=np.arange(len(centers))
     possible=np.zeros(len(centers),np.int32)
-    classify=all(v["votes"] is not None for v in cams)
-    best=np.zeros(len(centers))
     for v in cams:
         if not len(live):
             raise ValueError('外锥不支持三维区域')
@@ -198,15 +172,9 @@ def _limit_boxes(cams,lo,hi,steps=64):
             return table[y1,x1]-table[y0,x1]-table[y1,x0]+table[y0,x0]>0
         any_surface=exists(v['mask']==255)
         possible[live]+=any_surface
-        if classify:
-            # 取投影整盒内各视图能达到的最高证据值，含跨画幅边界时的零贡献。
-            opt=np.where(any_surface,v['votes'][0],v['votes'][1])
-            best[live]+=np.where(above&xin&yin,opt,np.maximum(opt,0.))
         reject=above&xin&yin&~exists(v['mask']!=0)
         live=live[~reject]
     live=live[possible[live]>=2]
-    if classify:
-        live=live[best[live]>0]
     if not len(live):
         raise ValueError('没有跨视角共同支持的体素')
     return np.maximum(lo,centers[live].min(axis=0)-length*.5),np.minimum(hi,centers[live].max(axis=0)+length*.5)
@@ -301,7 +269,7 @@ def _hull(cams, state, origin, pitch, iterations):
     keep = np.all((domain & (support >= 2) & (_classify(cams,hi)>=2))[faces], axis=1)
     omitted = int((~keep).sum())
     if not keep.any():
-        raise ValueError('没有同视图明确轮廓形成的三角面')
+        raise ValueError('未获得背景排斥和多机体素支持形成的交界')
     used, remap = np.unique(faces[keep].ravel(), return_inverse=True)
     faces = remap.reshape(-1, 3)
     # 二分后内外区间宽度是原相交边长度除以 2**iterations。

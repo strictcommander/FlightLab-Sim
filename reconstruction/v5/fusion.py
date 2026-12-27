@@ -13,6 +13,7 @@ from grow import load_map, rig_project
 from bundle import project_rows
 from detect_all import read
 from silhouette import segment
+from ray_evidence import mask_votes
 import surface
 
 
@@ -158,38 +159,10 @@ def motion_evidence(path,root,out,phase):
           '冲突',sum(v['motion']['rejected'] for v in result),'用时',round(time.monotonic()-before,1))
 
 
-def calibrate_votes(views,r,x,p,q):
-    # 在其他时刻、不同相机重复出现的点，是该刚体已知的空间样本。
-    # 比较其在图中得到的材料支持和整个变化区域中同样事件的频率。
-    # 这是似然比判别量，邻近视角相关，不将其解释为相互独立的概率。
-    _,counts=spatial_support(q,len(x))
-    estimates=[]
-    for v in views:
-        c,i=v['c'],v['i']
-        other=counts.copy()
-        same=q[(q[:,0]==i)&(q[:,1]==c),2]
-        other[same,c]-=1
-        valid=(other>1).sum(axis=1)>=2
-        labels=surface._mask(surface._prepare(v),x[valid])
-        field=v['mask']
-        hits=int(np.sum(labels==255))
-        trials=int(np.sum(labels!=0))
-        if not trials:
-            raise ValueError('视图缺乏刚性验证信息')
-        # 伯努利频率用 Jeffreys 先验防止有限样本端点使对数发散。
-        u=(hits+.5)/(trials+1)
-        v0=(int(np.sum(field==255))+.5)/(int(np.sum(field!=0))+1)
-        v['votes']=[float(np.log(u/v0)),float(np.log((1-u)/(1-v0)))]
-        estimates.append(dict(name=v['name'],observed=hits,possible=trials,material=u,reference=v0,log_likelihood=v['votes']))
-    if not all(row['material']>row['reference'] for row in estimates):
-        raise ValueError('有图像缺乏可辨识的材料证据')
-    return estimates
-
-
 def fuse(path,root,out,cells):
     r,x,p,q,ref,anchor=load_map(path)
     views=read_views(root)
-    classifier=calibrate_votes(views,r,x,p,q)
+    classifier=mask_votes(views)
     write_json(out/'votes.json',classifier)
     report=surface.reconstruct(views,x,out,cells=int(cells))
     print('网格',report['vertices'],report['faces'],'立体表面支持',report['stereo_vertices'],
