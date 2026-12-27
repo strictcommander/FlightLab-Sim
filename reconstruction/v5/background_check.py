@@ -55,10 +55,15 @@ def residual(r, i, j, uv):
 
 def check(model, root, out):
     root = Path(root)
+    order = json.loads((root/"order.json").read_text(encoding="utf-8"))
+    key_order = order["canonical_to_local"]
+    root = root/"canonical"
     source = read(root / "rig.npz")
-    fixed = read(model)
+    fixed = {k: a[key_order] for k, a in read(model).items()}
     settings = json.loads((root / "rig.json").read_text(encoding="utf-8"))
     streams = manifest()["streams"]
+    if order["ids"] != [s["id"] for s in streams] or [order["ids"][i] for i in key_order] != sorted(order["ids"]):
+        raise ValueError("静态与动态机位映射不一致")
     if settings["reserve_last"] or len(streams) != len(fixed["K"]):
         raise ValueError("需要全部机位的联合背景")
     for c, (h, w) in enumerate(settings["image_shapes"]):
@@ -67,7 +72,7 @@ def check(model, root, out):
     threshold = _RADIUS * settings["sigma_px"]
     def summary(a):
         return dict(_stats(a), total=len(a), within=int((a <= threshold).sum()))
-    report = dict(radius_px=threshold, pairs={}, camera_order=[s["id"] for s in streams],
+    report = dict(radius_px=threshold, pairs={}, camera_order=order["canonical"],
                   metric="原始畸变像素上的一阶对称极线距离，含预留对应中的错配，不作物理准确度")
     values = {}
     with np.load(root/"pairs.npz", allow_pickle=False) as z, np.load(
