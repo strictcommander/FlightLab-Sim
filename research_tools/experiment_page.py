@@ -321,16 +321,95 @@ def build_real(root, version, earlier, filename="index.html"):
     print("复核完成",held,checks,shared)
 
 
+def build_tracks(root, version, filename="index.html"):
+    """为封存后的两种提名生成同分母复核页。外观观测、检测位置、半径全部固定。"""
+    import numpy as np
+    p = Path(root).resolve()
+    test = p/"独立验证"
+    a = read(test/"轨迹核验"/"paired.json")
+    q = a["primary"]
+    t = a["track_on_common"]
+    before = a["primary_on_common"]
+    left = a["unresolved_primary"]
+    valid(t["n"] == before["n"] == a["verified"] and
+          a["assigned"] == t["n"] + a["unsolved"] + left["n"] and
+          left["n"] == a["pending"] and q["n"] == t["n"] + left["n"], "分母不闭合")
+    with np.load(test/"validation.npz", allow_pickle=False) as original:
+        x = original["camera"]
+    with np.load(test/"轨迹核验"/"validation.npz", allow_pickle=False) as alt:
+        y, order, extra = alt["camera"], alt["original_index"], alt["unresolved_index"]
+    valid(np.array_equal(np.sort(np.r_[order, extra]), np.arange(len(x))), "非完整互斥指认")
+    original = x[order]
+    valid(np.array_equal(original[:, [0,1,3,6,7,8]],y[:, [0,1,3,6,7,8]]), "原始检测改变")
+    valid(np.isfinite(x[:,9]).all() and np.isfinite(y[:,9]).all(), "投影无效")
+    def show(name, rows, summary):
+        n = len(rows)
+        hits = int(rows[:,10].sum())
+        valid(n == summary["n"] and hits == summary["hits"], "计数不符")
+        if n:
+            valid(np.allclose(np.percentile(rows[:,9],[50,95]),[summary["median_px"],summary["p95_px"]]),"分位不符")
+        return [name, f"{n:,}", f"{hits:,}", number(summary["median_px"]),
+                number(summary["p95_px"]), number(float(rows[:,9].max()) if n else None)]
+    rows = [show("全部外观指认", x, q), show("共同检测 · 外观", original, before),
+            show("共同检测 · 轨迹", y, t), show("轨迹未决项原偏差", x[extra], left)]
+    changed = y[:,2] != original[:,2]
+    valid(int(changed.sum()) == a["reassignments"], "改名计数不符")
+    moved = y[changed,9] - original[changed,9]
+    first = int((moved < 0).sum())
+    second = int((moved > 0).sum())
+    tags = read(p/"运行"/"input.json")
+    run = read(p/"运行"/"run.json")["stages"]
+    frame_count = len(np.unique(y[:,0]))
+    total = a["assigned"]
+    def complete_rate(record):
+        return f"{ratio(record['hits'],total)}（{100*record['hits']/total:.2f}%）" if total else "无提名"
+    mode = "合成开发数据" if tags["label"].startswith("dev") else ("合成封存数据" if tags["label"].startswith("hold") else "实际拍摄")
+    text = [f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>四机重建 · 轨迹认点复核</title><style>{STYLE}</style>
+<main><header><span>四机自动重建　/　{escape(version)}　/　{mode}</span><span>同一批原始检测</span></header>
+<h1>沿同一条轨迹核对黑点身份</h1>
+<p>三台相机重建，第四台只用静止背景参与标定。冻结模型后，用第四台的运动画面检查每个黑点。原方法逐次识别外观，新方法还检查同一台相机中向前、向后跟踪一致的画面。</p>
+<nav>{link(p,"三机建图/viewer.html","旋转查看整机和黑点")}{link(p,"三机建图/points_3d.csv","点位表")}{link(p,"三机建图/trajectory.csv","运动表")}</nav>
+<h2>同一个检测，改认点号后偏差如何变化</h2>
+<p>共同可比的 {frame_count} 帧有 {t["n"]:,} 次观测。{len(moved):,} 次改变点号，其中偏差减小 {first:,} 次，增大 {second:,} 次，不变 {len(moved)-first-second:,} 次。位置和半径取自同一张图的同一个检测。</p>
+{table(["比较范围","观测数","半径内","中位 / px","95% 分位 / px","最大 / px"],rows)}
+<p>半径内表示预测中心落在检测半径内。用全部 {total:,} 次提名作分母，外观法命中 {complete_rate(q)}，轨迹法命中 {complete_rate(t)}。其中 {left["n"]:,} 次轨迹未决，{a["unsolved"]:,} 次无对应位姿，都不计作轨迹命中。</p>
+<p class="note">用相邻画面核对身份时，模型、相机和运动参数保持不变。共同检测上的误差分位数没有包括未决项。半径命中只反映投影一致性。</p>"""]
+    if (p/"独立真值统计"/"metrics.json").is_file():
+        truth = read(p/"独立真值统计"/"metrics.json")["scoring"]["train"]
+        id_rows = []
+        for label, name, expected in [("外观指认","原提名核对",len(x)),("轨迹核对","轨迹核对",len(y))]:
+            k = read(p/name/"held_components.json")["counts"]
+            unknown = expected-k["same"]-k["different"]
+            valid(k["assigned"] == expected and unknown >= 0, "独立身份分母有误")
+            id_rows.append([label, expected, k["same"], k["different"], unknown, total-expected])
+        text.append(f"""<h2>独立答案能确认的身份</h2>
+<p>先用整段一致的点号对应表核实身份。可见区域重叠或证据不足的观测单列，无法确认的检测不计为正确。</p>
+{table(["方法","已投影","正确","错误","无法确认","其余提名"],id_rows)}
+<p>三机建图时锁定 {ratio(truth["identity"]["locked"],truth["identity"]["physical_points"])} 个物理点。合成样本可以核对身份和几何，实际拍摄仍缺独立的三维测量基准。</p>""")
+    text.append(f"""<h2>计算耗时</h2>
+<p>从四路原片开始，完成到本次核验共 {sum(s["seconds"] for s in run)/60:.1f} 分钟，含共享队列等待。</p>
+{time_table(run)}
+<footer>{link(p,"独立验证/轨迹核验/paired.json","核对记录")}　{link(p,"运行/复现命令.txt","运行命令")}　{link(p,"运行/run.json","分阶段耗时")}</footer></main></html>""")
+    with (p/filename).open("x", encoding="utf8") as f:
+        f.write("".join(text))
+    print("复核完成", total, len(y), first, second)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--description",help="合成试验名称")
     mode.add_argument("--earlier",help="同一批原始画面上用于配对复核的先前版本")
+    mode.add_argument("--tracks",action="store_true",help="在相同检测下比较轨迹和外观指认")
     parser.add_argument("--version",required=True)
     parser.add_argument("--filename",default="index.html")
     o=parser.parse_args()
-    if o.earlier is not None:
+    if o.tracks:
+        build_tracks(o.root,o.version,o.filename)
+    elif o.earlier is not None:
         import re
         if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)?",o.earlier):
             parser.error("对照版本号不合法")
