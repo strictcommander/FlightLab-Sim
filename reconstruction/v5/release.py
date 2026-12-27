@@ -35,14 +35,14 @@ def motion_csv(out,m,pos,rows,e):
                 w.writerow([*prefix,skip,*['']*7,0,'','',''])
 
 
-def frame_choices(rows,ids,poses,n):
-    # 展示同一批次各机的同步画面。按各相机共同可见的实测点数量选择时间。
-    q=rows[ids[rows[:,2]]]
+def frame_choices(rows,poses,n):
+    # 展示样本只由匿名观测覆盖决定，不得按通过率或核验误差择帧。
+    q=rows
     counts=np.zeros((max(poses)+1,n),int)
     np.add.at(counts,(q[:,0],q[:,1]),1)
     t=np.argmax(np.log1p(counts).sum(axis=1))
     if not counts[t].sum():
-        raise ValueError('没有足够的核验身份制作原片对照')
+        raise ValueError('无原始观测制作同步对照')
     # 每台相机另保留观测最丰富的画面，排除与同步组相同的画面。
     common=[(int(t),c) for c in range(n)]
     single=[(int(i),c) for c,i in enumerate(np.argmax(counts,axis=0)) if i!=t and counts[i,c]]
@@ -52,7 +52,7 @@ def frame_choices(rows,ids,poses,n):
 def build_view(out,geometry,r,x,p,q,uv,m,confirmed,n,stats,depth,residual,identity,local):
     ids=np.flatnonzero(confirmed)
     views=[]
-    selected=frame_choices(q,confirmed,p,n)
+    selected=frame_choices(q,p,n)
     proof=source_pixels.build(q,uv,residual,confirmed,selected,identity,m,out)
     for info, j in zip(proof,ids,strict=True):
         valid = bool(local['valid'][j])
@@ -64,6 +64,7 @@ def build_view(out,geometry,r,x,p,q,uv,m,confirmed,n,stats,depth,residual,identi
             item.update(center=center.tolist(), normal=normal.tolist(),
                         offset=float(np.linalg.norm(center-x[j])))
         info['local'] = item
+        info['near_envelope'] = bool(identity['confirmed'][j])
     for i,c in selected:
         sel=(q[:,0]==i)&(q[:,1]==c)
         obs=np.full((len(x),2),np.nan)
@@ -94,6 +95,9 @@ def export(path,id_root,geometry,depth_root,local_root,out,m):
     with np.load(out/'identity.npz') as ids:
         identity=dict(ids)
         confirmed=identity['confirmed']
+        tracks=identity['track_consistent']
+        if np.any(confirmed & ~tracks):
+            raise ValueError("外壳相容编号必须来自重复且无歧义的轨迹")
     sync=report(q,uv,r,m)
     write_json(out/'timing.json',sync)
     motion_csv(out,m,pos,q,e)
@@ -113,21 +117,22 @@ def export(path,id_root,geometry,depth_root,local_root,out,m):
     metadata={'阶段':'三机建模，第四机留出' if n==m['blind'] else (
                   '四机连续留时建模' if m.get('scope') else '四机全片建模'),
               '位姿有解':f'{len(pos)} / {total} 个时刻',
-              '自动生成的三维候选':len(x),'通过多机、复测、身份和表面检查':int(confirmed.sum()),
+              '自动生成的三维候选':len(x),'多机复测且无冲突的编号':int(tracks.sum()),
+              '其中接近包络表面的编号':int(confirmed.sum()),
               '参与联合优化的图像观测':len(q),'重投影中位误差':f'{np.median(e):.3f} 像素',
               '全部观测的均方根误差':f'{np.sqrt(np.mean(e*e)):.3f} 像素',
               '最大误差':f'{e.max():.3f} 像素','纹理深度通过的顶点':status['stereo_vertices'],
               '独立多视图测深的位置':len(depth),
-              '通过分时纹理平面核验的显示点':int((local['valid'] & confirmed).sum()),
+              '通过分时局部纹理核验的显示点':int((local['valid'] & tracks).sum()),
               '尺度依据':'视频未提供已知长度，仅报告相对尺度',
               '位姿定义':f'机体系方向取自第 {m["frames"][ref]} 帧，坐标轴不代表机头方向'}
-    build_view(out,geometry,r,x,pos,q,uv,m,confirmed,n,metadata,depth,residual,identity,local)
+    build_view(out,geometry,r,x,pos,q,uv,m,tracks,n,metadata,depth,residual,identity,local)
     write_json(out/'summary.json',metadata)
     with (out/'measurements.csv').open('x',newline='',encoding='utf-8') as f:
         w=csv.writer(f)
-        w.writerow(['index','frame','camera','id','detection','u_px','v_px','err_px','confirmed'])
+        w.writerow(['index','frame','camera','id','detection','u_px','v_px','err_px','confirmed','track_consistent'])
         for (i,c,j,k),(u,v),err in zip(q,uv,e,strict=True):
-            w.writerow([i,m['frames'][i],c,j,k,u,v,err,int(confirmed[j])])
+            w.writerow([i,m['frames'][i],c,j,k,u,v,err,int(confirmed[j]),int(tracks[j])])
     print('交付目录',len(x),int(confirmed.sum()),'姿态',len(pos),'/',total,'观测',len(q))
 
 

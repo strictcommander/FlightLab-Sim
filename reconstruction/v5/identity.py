@@ -68,6 +68,7 @@ def identify(path,dark,geometry,out):
     nt=np.zeros(n,int)
     support=np.zeros(n,int)
     unique=np.zeros(n,bool)
+    track_consistent=np.zeros(n,bool)
     measured=np.zeros(n,bool)
     with (Path(geometry)/'surface_points.csv').open() as fp:
         geo=list(csv.DictReader(fp))
@@ -128,6 +129,8 @@ def identify(path,dark,geometry,out):
             reasons.append('ambiguous_id')
         if int(geo[j]['index'])!=j:
             raise ValueError('点号不连续')
+        # 同一编号的几何可复测性和邻近外壳是不同命题，始终保留两列。
+        track_consistent[j]=not reasons
         state=geo[j]['status']
         if state not in ('near_envelope','near_stereo_face'):
             reasons.append(state)
@@ -135,17 +138,20 @@ def identify(path,dark,geometry,out):
         table.append([j,*x[j],int(count[j]),int(nt[j]),int(support[j]),float(np.median(d[t,3])),
                       float(np.median(d[t,4])),float(np.median(norm[t])),float(np.sqrt(np.mean(norm[t]**2))),
                       float(np.max(norm[t])),linear[j],footprints[j],ssplit[j],state,geo[j]['distance'],
-                      '|'.join(str(k) for k in sorted(ties[j])),'|'.join(reasons) or 'supported'])
+                      '|'.join(str(k) for k in sorted(ties[j])),'|'.join(reasons) or 'supported',int(track_consistent[j]),int(unique[j])])
     with (out/'points_3d.csv').open('x',newline='',encoding='utf-8') as fp:
         writer=csv.writer(fp)
         writer.writerow(['id','x_rel','y_rel','z_rel','obs','times','repeat_cameras','quality_median','contrast_median',
                          'err_median_px','err_rms_px','err_max_px','sigma_local_rel','radius_apparent_rel',
-                         'split_ratio','surface','distance_rel','possible_same_id','status'])
+                         'split_ratio','surface','distance_rel','possible_same_id','status',
+                         'track_consistent','track_and_envelope'])
         writer.writerows(table)
-    np.savez(out/'identity.npz',confirmed=unique,repeatable=measured,covariance=cov,split_ratio=ssplit,apparent_radius=footprints)
+    np.savez(out/'identity.npz',confirmed=unique,track_consistent=track_consistent,repeatable=measured,covariance=cov,split_ratio=ssplit,apparent_radius=footprints)
     stats=dict(total_candidates=n,all_observations=len(ts),all_reprojection_px=summary(norm),
                one_camera_only=int((support<2).sum()),repeated=int(measured.sum()),
                ambiguous=int(sum(bool(k) for k in ties)),supported=int(unique.sum()),
+               track_consistent=int(track_consistent.sum()),track_and_envelope=int(unique.sum()),
+               track_reprojection_px=summary(norm[track_consistent[js]]),
                supported_reprojection_px=summary(norm[unique[js]]),split_radius_ratio=summary(ssplit[np.isfinite(ssplit)]),
                posed_times=len(poses),per_camera={int(i):summary(norm[cs==i]) for i in np.unique(cs)})
     print(stats['total_candidates'],stats['repeated'],stats['ambiguous'],stats['supported'],stats['all_reprojection_px'])

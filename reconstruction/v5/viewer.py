@@ -226,7 +226,7 @@ dialog p{font-size:13px;margin-top:12px;color:#c1cfdb}
 <table><tbody id="summary"></tbody></table>
 <p>三维位置和长度使用相对单位。方向标取自同一重建机体系，不指定哪根轴指向机头。</p>
 <p>局部法线来自两组不同时间的原片。蓝色短线从第一组单独测得的局部位置沿法线画出，长度只为显示方向。未通过两组核对的点不显示法线，保留原三维坐标。</p>
-<p>金色小点是多视图独立测深的空间位置。测深点与黑点都透视显示，包含背面。青色深浅表示一个三角面中获得三视图纹理支持的顶点比例。灰色面只表示轮廓交集的外包络，无法据此确认背面、凹陷或被遮挡处的真实形状。</p>
+<p>金色小点是多视图独立测深的空间位置。测深点与黑点都透视显示，包含背面。青色深浅表示一个三角面中获得三视图纹理支持的顶点比例。黑点按多机重复观测和身份冲突单独判定。灰色面只表示轮廓交集的外包络，无法据此确认背面、凹陷或被遮挡处的真实形状。</p>
 <p>主平面由三维网格的分布自动确定。跟随原片方向时，左边采用同一方向的正交视图，右边保留相机透视和畸变。</p>
 <p>对照模式只显示该画面有实测位置的点。切换到预测可查看所有落在图内的位置。观测缺失时不会补点。预测是所选相机对重建点的投影，可能受到遮挡。像素中心从左上角 (0, 0) 起算，向右和向下为正。图像压缩不参与坐标或误差计算。</p>
 <p>单击两侧的点可以联动选择，单击空白处取消选择。双击任一视图复位。页面内嵌全部显示数据，不需要联网。</p>
@@ -258,7 +258,7 @@ function addRow(k,v){
  value.textContent=v===null?'缺少数据':typeof v==='object'?JSON.stringify(v):String(v);
  row.append(key,value);$('summary').append(row);
 }
-$('count').textContent=number(ids.length)+' 个获支持黑点  ·  '+number(model.face_count)+' 个三角面  ·  '+views.length+' 幅画面';
+$('count').textContent=number(ids.length)+' 个多机复测无冲突的黑点  ·  '+number(model.face_count)+' 个三角面  ·  '+views.length+' 幅画面';
 $('evidence').textContent=model.only_envelope===model.face_count?'没有三视图纹理证据':'灰色部分缺少纹理深度证据';
 addRow('仅轮廓包络',number(model.only_envelope)+' 面');
 addRow('部分顶点有纹理证据',number(model.face_count-model.only_envelope-model.full_stereo)+' 面');
@@ -521,7 +521,7 @@ function readout(){
  }
  $('selected').textContent='XYZ  ('+xyz[selected].map(fmt).join(', ')+')';
  const a=f.pred[selected],b=f.obs[selected];
- const notes=[model.proof[selected].local.verified?'局部法向已测':'局部法向未知'];
+ const notes=[model.proof[selected].local.verified?'局部法向已测':'局部法向未知',model.proof[selected].near_envelope?'靠近轮廓外壳':'未获外壳支持'];
  if(!have(a))notes.push('相机后方或深度无效');
  else if(!inFrame(a,f))notes.push('预测在图外');
  if(!have(b))notes.push('缺少观测');

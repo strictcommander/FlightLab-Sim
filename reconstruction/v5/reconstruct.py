@@ -43,6 +43,9 @@ def algorithm(stage, hold_camera=3):
             part_map = block(label+"map", ["expand.py", rec / "recovered.npz", sub, spots, 3, 1], 1, 4600)
             maps.append(part_map / "map.npz")
         joint = block("join", ["combine.py", rig, links, spots, *maps], 1, 6450)
+        if len(maps) == 2:
+            joint = block("submap_identity", ["submap_identity.py", joint / "joint.npz", *maps,
+                                             rig, spots], 1, 6450)
         ext = block("attach", ["expand.py", joint / "joint.npz", links, spots, 3, 1, rig], 1, 6450)
         recovered = block("locate", ["relocalize.py", ext / "map.npz", links, spots, tex], 5, 3500)
         final = block("map", ["expand.py", recovered / "recovered.npz", links, spots, 2, 1, rig], 1, 6850)
