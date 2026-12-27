@@ -397,17 +397,73 @@ def build_tracks(root, version, filename="index.html"):
     print("复核完成", total, len(y), first, second)
 
 
+def build_partial(root, description, version, filename="index.html"):
+    """独立核验已经完成、四机建图未通过时，保留可用结果及失败证据。"""
+    import re
+    p=Path(root).resolve()
+    run=p/"运行"
+    failure=read(run/"四机对齐失败.json")
+    track=read(p/"独立验证"/"分组"/"summary.json")["camera"]["raw"]
+    owners=read(p/"误差分解"/"held_components.json")
+    a=owners["counts"]
+    t=a["assigned"]
+    x=a["same"]+a["different"]
+    valid(t==track["observations"] and t>=x and "reason" in failure, "缺失失败原因或身份核验分母不符")
+    raw=(run/"阶段记录.txt").read_text(encoding="utf8")
+    records=re.findall(r"(?m)^(\d{4}-\S+) (init|bg|train|reserved|eval|full|fold) ([a-z0-9_]+)$",raw)
+    valid(records and records[0][2]=="split" and records[-1][2]=="full_join","日志始末不符")
+    valid("AlignmentError" in raw,"终止原因不符")
+    starts=[datetime.fromisoformat(s) for s,_,_ in records]
+    end=datetime.fromisoformat(re.findall(r"(?m)^(\d{4}-\S+) exit ",raw)[-1])
+    durations=[{"name":n,"phase":ph,"seconds":(stop-begin).total_seconds()} for (_,ph,n),begin,stop in zip(records,starts,starts[1:]+[end],strict=True)]
+    valid(all(row["seconds"]>0 for row in durations),"阶段时间顺序错误")
+    frozen=read(p/"独立真值统计"/"metrics.json")
+    train=frozen["scoring"]["train"]
+    nums=train["identity"]
+    geometry=train["predictions"]["blind_train"]["frozen_px"]
+    z=frozen["surfaces"]["train"]["rays"]["test_blind"]
+    shared=failure["shared"]
+    if isinstance(shared,list):
+        shared=len(shared)
+    lines=[f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>四机对齐失败记录</title><style>{STYLE}</style>
+<main><header><span>四机重建　/　{escape(version)}　/　合成封存试验</span><span>三机核验已完成</span></header>
+<h1>{escape(description)}</h1>
+<p>三机建图并预测第四机的工作已完成。另一次四机全段重建在两组相机的运动对齐阶段停止。下列模型、误差和覆盖率均来自已完成的三机试验。</p>
+<nav>{link(p,"三机建图/viewer.html","拖动查看三机模型")}{link(p,"三机建图/points_3d.csv","三维点位")}{link(p,"三机建图/trajectory.csv","三机运动表")}{link(p,"运行/四机对齐失败.json","四机失败记录")}</nav>
+<h2>自动配对能解释多少观测</h2>
+<p>在第四机的 {a["seen_times"]} 个时刻，程序给出 {t:,} 次配对。其中偏差落入检测半径 {track["inside"]:,} 次。独立核验确认 {a["same"]:,} 次点号正确，{a["different"]:,} 次认错，还有 {t-x:,} 次缺少唯一可核对的身份。</p>
+{table(["核验方式","计入观测","中位 / px","95% 分位 / px","最大 / px"],
+[["自动配对",f"{t:,}",number(track["p50"]),number(track["p95"]),number(track["maximum"])],
+["按已知点号投影",f"{geometry['n']:,}",number(geometry["median"]),number(geometry["p95"]),number(geometry["max"])]])}
+<p class="note">两行的分母不同，不能直接相减来计算认点错误的影响。{link(p,"误差分解/held_components.json","同一批检测的误差分解")}保留可核对的 {x:,} 次配对，固定相机、点位、位姿和检测。</p>
+<h2>三机建图的范围</h2>
+<p>输出 {nums["model_points"]} 个三维候选。整段点号只允许统一改名一次，锁定 {ratio(nums["locked"],nums["physical_points"])} 个实物点。未知或分裂的编号保留在表内。实物点数来自独立生成端，未输入建图程序。</p>
+<p>另在未用于拟合的第四机时刻发射检查射线，模型和真值都命中的有 {z["common"]:,} 条，真值命中共 {z["truth_hits"]:,} 条。轮廓交并比 {number(z["iou"]*100,2)}%，共同射线轴向深度绝对偏差中位数 {number(z["absolute_z_m"]["median"]*1000,1)} 毫米。米制仅用于合成核验。</p>
+<h2>四机全段在哪一步停止</h2>
+<p>两组共有 {shared} 个运动时刻。迭代 {failure["iterations"]} 次后，程序报告“{escape(failure["reason"])}”。局部方程秩为 {failure["rank"]}，仍不能保证迭代收敛。未生成四机完整模型、四机留时段核验或四机回放，以下计入实际运行和排队时间。</p>
+<p>从读取原片到本次停止共 {(end-starts[0]).total_seconds()/60:.1f} 分钟。</p>
+{time_table(durations)}<footer>{link(p,"运行/失败阶段记录.txt","停止原因")}　{link(p,"运行/阶段记录.txt","运行记录")}　{link(p,"运行/复现命令.txt","复现命令")}　{link(p,"独立真值统计/metrics.json","核验明细")}</footer>
+</main></html>"""]
+    with (p/filename).open("x",encoding="utf8") as fp:
+        fp.write("".join(lines))
+    print("已核验",len(records)-1,"个完成阶段，保留一个失败阶段")
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--description",help="合成试验名称")
     mode.add_argument("--earlier",help="同一批原始画面上用于配对复核的先前版本")
+    mode.add_argument("--partial",help="只展示四机对齐失败前已经完成的三机结果")
     mode.add_argument("--tracks",action="store_true",help="在相同检测下比较轨迹和外观指认")
     parser.add_argument("--version",required=True)
     parser.add_argument("--filename",default="index.html")
     o=parser.parse_args()
-    if o.tracks:
+    if o.partial is not None:
+        build_partial(o.root,o.partial,o.version,o.filename)
+    elif o.tracks:
         build_tracks(o.root,o.version,o.filename)
     elif o.earlier is not None:
         import re
