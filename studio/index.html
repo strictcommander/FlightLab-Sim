@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
+<title>飞行工坊 · 飞机运动测量</title>
+<link rel="stylesheet" href="studio.css">
+<script src="studio.js" defer></script>
+</head>
+<body>
+<header class="top">
+ <div class="brand"><svg viewBox="0 0 42 40" width="40" height="40" aria-hidden="true"><path fill="#1d5ee4" d="M2 23 36 4l4 1-16 31-4-1-3-10z"/><path d="M7 23 34 9 18 25z" fill="#73c5ff"/><path d="M17 25 36 6 22 27l-2 8z" fill="#123e99"/><path fill="#1d5ee4" d="m3 29 11-2-6 6z"/></svg>飞行工坊</div>
+ <div class="divider"></div>
+ <button id="title" class="project-name" data-action="rename" title="修改工程名称"><span>读取工程</span><i data-icon="pencil"></i></button><span id="dirty" hidden title="有未保存的改动"></span><span id="exampleBadge" class="count" hidden>演示工程</span>
+ <div class="undo-controls"><button data-action="undo" title="撤销  Ctrl Z"><i data-icon="undo"></i></button><button data-action="redo" title="重做  Ctrl Y"><i data-icon="redo"></i></button></div>
+ <div class="push"></div>
+ <button data-action="open" title="打开工程  Ctrl O"><i data-icon="open"></i><span>打开</span></button>
+ <button data-action="save" title="另存工程  Ctrl S"><i data-icon="save"></i><span>保存</span></button>
+ <div class="divider"></div>
+ <button class="primary" data-action="export" id="export"><i data-icon="render"></i><span>生成数据</span></button>
+</header>
+<div id="desktop">
+ <nav id="rail" aria-label="工具"></nav>
+ <main>
+  <section id="scene">
+   <div id="labels" aria-hidden="true"></div>
+   <div class="floatbar views" role="group" aria-label="视角">
+    <button data-view="iso" title="立体视角"><i data-icon="box"></i>立体</button><button data-view="top">俯视</button><button data-view="side">侧视</button><button data-view="bottom">机腹</button><button data-view="rig">机位</button>
+   </div>
+   <div class="floatbar layers">
+    <button data-action="fit" title="适合窗口  F"><i data-icon="fit"></i></button>
+    <button data-action="grid" title="显示或隐藏辅助网格"><i data-icon="grid"></i></button>
+    <button data-action="ids" title="点号标签  I"><i data-icon="label"></i></button>
+    <button data-action="points" title="显示或隐藏标记"><i data-icon="eye"></i></button>
+    <button data-action="wide" title="展开主视区  Tab"><i data-icon="expand"></i></button>
+   </div>
+   <svg id="axis" viewBox="0 0 84 84" aria-label="世界坐标方向"></svg>
+   <div id="ruler"></div>
+   <div id="viewHelp">拖动旋转　右键平移　滚轮缩放</div>
+   <div id="pickHelp" hidden></div>
+   <div id="noPose" hidden>这个时刻没有轨迹，请调整关键帧时间。</div>
+   <div id="dragZone" hidden><i data-icon="import"></i>松开以导入模型或工程</div>
+  </section>
+  <section id="videoRow">
+   <div class="row monitorbar"><span class="monitor-head"><i data-icon="camera"></i>相机预览</span><span id="camHint"></span><div class="push"></div>
+    <button data-action="previousPreview" title="查看上次精确预览" hidden><i data-icon="photo"></i></button>
+    <button class="quiet" data-action="precision" title="调用成像器预览原始分辨率"><i data-icon="focus"></i>精确预览</button>
+    <button data-action="monitorprev" title="上一组相机" hidden><i data-icon="left"></i></button><button data-action="monitornext" title="下一组相机" hidden><i data-icon="right"></i></button>
+    <button data-action="collapse" title="收起或展开"><i data-icon="down"></i></button>
+   </div>
+   <div id="monitors"></div>
+  </section>
+  <section id="timeline">
+    <div class="row player">
+      <button data-action="previous" title="上一帧  ←"><i data-icon="previous"></i></button>
+      <button data-action="play" class="play" title="播放或暂停  空格"><i data-icon="play"></i></button>
+      <button data-action="next" title="下一帧  →"><i data-icon="next"></i></button>
+      <select id="rate" aria-label="播放倍速"><option value="0.25">0.25 ×</option><option value="0.5">0.5 ×</option><option value="1" selected>1 ×</option><option value="2">2 ×</option></select>
+      <div class="divider"></div><div id="timeText"></div>
+      <div class="push"></div>
+      <div class="numFrame"><input id="frame" type="number" value="0" aria-label="帧序号"><span id="frameCount"></span></div>
+      <button data-action="keyadd" class="keyadd" title="在当前时刻记录位姿  K"><i data-icon="key"></i><span>关键帧</span></button>
+    </div>
+    <div id="scrub" tabindex="0" role="slider" aria-label="时间轴">
+      <div class="scale"></div><div class="line"></div><div id="keys"></div><div id="cursor"><b></b></div>
+    </div>
+  </section>
+ </main>
+ <aside>
+  <div class="panelhead"><h1 id="heading"></h1><button data-action="help" title="使用说明"><i data-icon="help"></i></button></div>
+  <div id="panel"></div>
+  <div id="panelBottom"></div>
+ </aside>
+</div>
+<div id="toast" role="status" hidden></div>
+<div id="busy" hidden><div class="loader"></div><span id="busyText"></span></div>
+<dialog id="modal"><div class="dialogtitle"><h2></h2><button data-action="close" title="关闭"><i data-icon="close"></i></button></div><div id="dialogBody"></div><div id="dialogFoot"></div></dialog>
+<input type="file" hidden id="modelInput" accept=".glb,.gltf,.stl,.obj,.ply,.bin,.jpg,.jpeg,.png,.webp" multiple>
+<input type="file" hidden id="openInput" accept=".fls">
+<noscript>飞行工坊需要启用浏览器脚本。</noscript>
+</body></html>

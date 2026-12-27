@@ -47,6 +47,13 @@ export function intersects(surface,a,b){
   for(const k of a.faces)if(b.faces.has(k)&&disksMeet(surface.tri(k),a.center,a.r,b.center,b.r))return true
   return false
 }
+// 正向引擎要求有共同面片的两球内部不相交，即使交集位于该三角形之外。
+export function sharesSupport(a,b){
+  if(a.center.distanceToSquared(b.center)>=(a.r+b.r)**2)return false
+  if(a.faces.size>b.faces.size)[a,b]=[b,a]
+  for(const k of a.faces)if(b.faces.has(k))return true
+  return false
+}
 export class Surface{
   constructor(mesh){
     this.mesh=mesh
@@ -105,7 +112,7 @@ export class Surface{
     for(const face of faces){
       const t=this.tri(face),v=[t.a,t.b,t.c,t.a]
       for(let j=0;j<3;j++){
-        if(segDistanceSq(center,v[j],v[j+1])>=r*r)continue
+        if(segDistanceSq(center,v[j],v[j+1])>r*r)continue
         const adjacent=this.edges.get(edgeKey(this.N,idx[3*face+j],idx[3*face+(j+1)%3]))
         if(typeof adjacent==='number'){open=true;continue}
         for(const other of adjacent)faces.add(other)
@@ -168,17 +175,17 @@ export class Surface{
   }
 }
 export function audit(surface,markers,spacing=0){
-  const patches=markers.map(m=>surface.patch(m)),issues=new Map()
+  const patches=markers.map(m=>surface.patch(m)),issues=new Map(),conflicts=new Set(),open=new Set()
   function warn(id,text){if(!issues.has(id))issues.set(id,[]);issues.get(id).push(text)}
   for(const [i,p] of patches.entries()){
-    if(p.open)warn(p.m.id,'越过开放边界')
+    if(p.open){warn(p.m.id,'接触网格开放边');open.add(p.m.id)}
     for(let j=0;j<i;j++){
       const q=patches[j]
-      const why=intersects(surface,p,q)?'贴面重叠':p.center.distanceTo(q.center)<spacing-1e-10?'中心间距不足':''
-      if(why){warn(q.m.id,why+' · '+p.m.id);warn(p.m.id,why+' · '+q.m.id)}
+      const why=sharesSupport(p,q)?(intersects(surface,p,q)?'贴面重叠':'同面半径范围交叠'):p.center.distanceTo(q.center)<spacing-1e-10?'中心间距不足':''
+      if(why){conflicts.add(p.m.id);conflicts.add(q.m.id);warn(q.m.id,why+' · '+p.m.id);warn(p.m.id,why+' · '+q.m.id)}
     }
   }
-  return {patches,issues}
+  return {patches,issues,conflicts,open}
 }
 function seeded(seed){
   let x=seed>>>0
@@ -212,7 +219,7 @@ export function allocate(surface,o){
     for(const g of pool)if(white>=g.size){g.white=true;white-=g.size}
   }
   let tried=0
-  const separated=(a,b)=>a.center.distanceTo(b.center)+1e-10>=o.padding/1000&&!intersects(surface,a,b)
+  const separated=(a,b)=>a.center.distanceTo(b.center)+1e-10>=o.padding/1000&&!sharesSupport(a,b)
   for(const g of groups){
     const style=o.style==='mixed'?(g.white?'white_on_black':'black'):o.style
     let found=false

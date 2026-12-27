@@ -180,10 +180,11 @@ namespace FlightLab {
             bool preview=cmd=="preview";
             string args=cmd+" --input -";
             if(preview){
-                int index=Convert.ToInt32(d["cam"]);
+                string camera=TextOf(d,"cam");
                 double time=Convert.ToDouble(d["time"],CultureInfo.InvariantCulture);
-                if(index<0||Double.IsNaN(time)||Double.IsInfinity(time))throw new ArgumentException("预览参数无效");
-                args+=" --camera cam"+index+" --time "+time.ToString("R",CultureInfo.InvariantCulture)+" --inline";
+                if(!System.Text.RegularExpressions.Regex.IsMatch(camera,@"\A[A-Za-z0-9_-]{1,100}\z")||Double.IsNaN(time)||Double.IsInfinity(time))
+                    throw new ArgumentException("预览参数无效");
+                args+=" --camera="+camera+" --time "+time.ToString("R",CultureInfo.InvariantCulture)+" --inline";
                 current=null;
             }else{
                 Directory.CreateDirectory(target);

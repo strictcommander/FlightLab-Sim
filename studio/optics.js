@@ -143,7 +143,7 @@ export class CameraStrip {
     this.obj.setSize(Math.ceil(w*pad*1.35),Math.ceil(h*pad*1.35));this.dest.setSize(w,h)
     const pose=poseAt(s.trajectory,time)
     model.position.fromArray(pose.p);model.quaternion.fromArray(pose.q)
-    const dist=V(c.eye).distanceTo(model.position)
+    const dist=V(c.eye).distanceTo(model.children[0].geometry.boundingSphere.center.clone().applyQuaternion(model.quaternion).add(model.position))
     calibrated(this.sensor,c,Math.max(scale*1e-5,dist-scale*3),dist+scale*4,pad)
     const gray=s.imaging.background/255
     r.setRenderTarget(this.obj);r.setClearColor(new T.Color(gray,gray,gray),1)
@@ -158,7 +158,7 @@ export class CameraStrip {
   draw(s,air,items,i){
     const group=air.model,op=group.position.clone(),oq=group.quaternion.clone(),r=this.renderer
     const bg=r.getClearColor(new T.Color()),alpha=r.getClearAlpha()
-    const shadow=r.shadowMap.enabled;r.shadowMap.enabled=false
+    const visible=group.visible,shadow=r.shadowMap.enabled;r.shadowMap.enabled=false;group.visible=true
     for(const m of [air.photo.material,air.dotsPhoto.material]){
       m.uniforms.sun.value.fromArray(s.imaging.light).normalize()
       m.uniforms.ambient.value=s.imaging.ambient;m.uniforms.body.value=s.imaging.body/255
@@ -173,7 +173,7 @@ export class CameraStrip {
         if(!reason)this.render(air.world,group,s,c,t,canvas,air.surface.span)
       }
     }finally{
-      group.position.copy(op);group.quaternion.copy(oq);group.updateMatrixWorld()
+      group.position.copy(op);group.quaternion.copy(oq);group.visible=visible;group.updateMatrixWorld()
       r.setRenderTarget(null);r.setClearColor(bg,alpha);r.shadowMap.enabled=shadow
     }
   }

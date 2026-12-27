@@ -8,7 +8,7 @@ import {CameraStrip,markGeometry,physicalMaterial} from './optics.js'
 const Z=new T.Vector3(0,0,1),colors=[0x2354ce,0x078278,0xb9651f,0x704ec3,0x448214,0xaf285f]
 const presets={
   iso:[[1.05,-1.48,1.2],[0,0,1]],top:[[0,0,1],[1,0,0]],bottom:[[0,0,-1],[1,0,0]],
-  side:[[0,-1,0],[0,0,1]],front:[[1,0,0],[0,0,1]],rig:[[1,-1.8,1.3],[0,0,1]]}
+  side:[[0,-1,0],[0,0,1]],front:[[1,0,0],[0,0,1]],rig:[[1,-.15,.27],[0,0,1]]}
 function lines(points,color,opacity=1,segments=false){
   const G=new T.BufferGeometry().setFromPoints(points)
   const M=new T.LineBasicMaterial({color,transparent:true,opacity,depthWrite:false})
@@ -103,6 +103,7 @@ export class Viewport{
     this.tools.addEventListener('mouseUp',()=>this.cb.dragEnd())
     this.tools.addEventListener('change',()=>this.invalidate())
     this.track.addEventListener('change',()=>this.invalidate())
+    this.track.addEventListener('start',()=>{this.fixedView=false})
     this.strip=new CameraStrip(r)
     this.options={grid:true,ids:false,cameras:false,path:false,points:true}
     this.camObjects=[];this.keyObjects=[];this.camTags=[]
@@ -132,6 +133,7 @@ export class Viewport{
       this.ray.setFromCamera({x:(e.clientX-rect.left)/rect.width*2-1,y:1-(e.clientY-rect.top)/rect.height*2},this.cam)
       const hit=this.ray.intersectObjects([...this.camObjects,...this.keyObjects],false)[0]
       if(hit){this.cb.pickHandle(hit.object.userData);return}
+      if(!this.model.visible)return
       const local=this.ray.ray.clone().applyMatrix4(this.model.matrixWorld.clone().invert())
       const m=this.surface.hit(local)
       if(!m)return
@@ -145,6 +147,7 @@ export class Viewport{
     const w=Math.max(this.node.clientWidth,1),h=Math.max(this.node.clientHeight,1)
     this.cam.aspect=w/h;this.cam.updateProjectionMatrix()
     this.renderer.setSize(w,h,false);this.track.handleResize();this.invalidate(true)
+    if(this.fixedView&&this.project)this.preset(this.view)
   }
   invalidate(film=false){this.dirty=true;if(film)this.filmDirty=true}
   install(surface,project){
@@ -231,22 +234,43 @@ export class Viewport{
     const {cam,track,surface}=this
     if(!surface)return
     this.view=key
-    const cfg=presets[key]
+    const cfg=presets[key],rig=key==='rig'||(!cfg&&this.options.cameras)
     const dir=cfg?V(cfg[0]).normalize():cam.position.clone().sub(track.target).normalize()
     const up=cfg?V(cfg[1]):cam.up.clone()
-    const bound=this.air.geometry.boundingSphere
-    let center=bound.center.clone().applyQuaternion(this.model.quaternion).add(this.model.position),radius=bound.radius
-    if(key==='rig'||(!cfg&&this.options.cameras)){
-      const bb=new T.Box3().setFromCenterAndSize(center,new T.Vector3().setScalar(radius*2))
-      for(const c of this.project.scene.cameras){bb.expandByPoint(V(c.eye));bb.expandByPoint(V(c.target))}
-      center=bb.getCenter(new T.Vector3());radius=bb.getBoundingSphere(new T.Sphere()).radius*.88
-    }else if(this.options.path&&!cfg){
-      const bb=new T.Box3()
-      for(const k of this.project.scene.trajectory)bb.expandByPoint(V(k.p))
-      center=bb.getCenter(new T.Vector3());radius+=bb.getSize(new T.Vector3()).length()/2
+    if(['top','bottom','side','front'].includes(key)){
+      dir.applyQuaternion(this.model.quaternion);up.applyQuaternion(this.model.quaternion)
     }
-    const angular=Math.min(1,cam.aspect)*Math.tan(cam.fov*Math.PI/360)
-    const d=radius*(key==='rig'?1.28:1.16)/angular
+    const right=up.clone().cross(dir).normalize()
+    up.crossVectors(dir,right).normalize()
+    const h=this.node.clientHeight
+    const tan=Math.tan(cam.fov*Math.PI/360)
+    const fy=Math.min(.78,Math.max(.48,1-(rig?185:142)/h))
+    const ty=tan*fy,tx=tan*cam.aspect*(rig?.78:.84)
+    // 对每个真实顶点求水平、竖直四个半空间的支撑值，覆盖所有点且使其居中。
+    let xp=-Infinity,xn=-Infinity,yp=-Infinity,yn=-Infinity,zMax=-Infinity
+    const include=p=>{
+      const x=p.dot(right)/tx,y=p.dot(up)/ty,z=p.dot(dir)
+      xp=Math.max(xp,z+x);xn=Math.max(xn,z-x)
+      yp=Math.max(yp,z+y);yn=Math.max(yn,z-y);zMax=Math.max(zMax,z)
+    }
+    const point=new T.Vector3(),{pos}=surface.mesh
+    const addMesh=(q,a)=>{
+      for(let i=0;i<pos.length;i+=3)include(point.fromArray(pos,i).applyQuaternion(q).add(a))
+    }
+    addMesh(this.model.quaternion,this.model.position)
+    if(rig){
+      for(const c of this.project.scene.cameras){include(V(c.eye));include(V(c.target))}
+    }else if(this.options.path&&!cfg){
+      const bound=this.air.geometry.boundingSphere
+      for(const k of this.project.scene.trajectory){
+        const p=bound.center.clone().applyQuaternion(new T.Quaternion(...k.q)).add(V(k.p))
+        for(const a of [up,right])for(const s of [1,-1])include(point.copy(p).addScaledVector(a,bound.radius*s))
+        include(V(k.p))
+      }
+    }
+    const center=right.multiplyScalar((xp-xn)*tx/2).addScaledVector(up,(yp-yn)*ty/2).addScaledVector(dir,zMax-surface.span*.45)
+    const d=Math.max((xp+xn)*.5,(yp+yn)*.5,zMax+surface.span*.04)-center.dot(dir)
+    this.fixedView=true
     cam.position.copy(center).addScaledVector(dir,d)
     cam.up.copy(up);cam.lookAt(center);track.target.copy(center)
     track.minDistance=Math.max(surface.span*.015,1e-6);track.maxDistance=Math.max(500*surface.span,d*4)

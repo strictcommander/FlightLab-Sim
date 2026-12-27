@@ -86,6 +86,7 @@ function camera({p,ci,mode,frame}){
   const s=p.scene,c=s.cameras[ci],n=s.cameras.length
   const labels=Object.fromEntries(s.cameras.map((cam,i)=>[i,cameraTag(i)+'　·　'+cam.id+'　 '+cam.width+' × '+cam.height]))
   return [section('当前机位',row(select('cameraIndex','',ci,labels),btn('delCam','','remove','line','title="移除当前机位" '+disable(n===1)))+
+    input('camera.id','机位文件夹名称',c.id,'maxlength="100"')+
     row(btn('addCam','添加相机','add','soft grow'),btn('copyCam','复制相机','copy','line grow')),
     countTag(n+' 台'))+
     section('位置与朝向',row(btn('eye','拖动机位','move','line grow'+state(mode,'eye')),btn('target','拖动目标','target','line grow'+state(mode,'target')))+
@@ -107,7 +108,7 @@ function camera({p,ci,mode,frame}){
       two(num('camera.exposure','曝光时长',c.exposure*1000,'ms'),num('camera.offset','开拍偏移',c.offset*1000,'ms'))+
       two(num('camera.clock_offset','时钟偏移',(c.clock_offset??0)*1000,'ms'),num('camera.clock_ppm','时钟漂移',c.clock_ppm??0,'ppm'))+
       input('drops','丢帧序号，从 0 开始',c.drop.join(', '),'placeholder="用逗号分开，如 3, 8"')+
-      pair('本帧开曝光',fmt(tick(s,c,frame),7)+' s')+
+      '<div class="pair"><span>本帧开曝光</span><strong data-open-time>'+fmt(tick(s,c,frame),7)+' s</strong></div>'+
       hint('开拍偏移决定曝光时刻。时钟偏移和漂移只改变记录的时间戳。')),
     btn('precision',cameraTag(ci)+' 精确预览','focus','primary fill')]
 }

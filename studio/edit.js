@@ -110,6 +110,7 @@ export function changeField(u,key,value){
   }
   const dst={body:p.body,layout:p.layout,key:k,scene:s,image:s.imaging,camera:c}[kind]
   need(dst&&Object.hasOwn(dst,id),'没有找到该属性')
+  if(key==='camera.id')need(!s.cameras.some((a,i)=>i!==ci&&a.id.toLowerCase()===value.toLowerCase()),'机位名称不可重复，且不区分大小写。')
   if(key==='layout.whiteFraction'||key==='layout.inner'||key==='image.ambient')value/=100
   if(key==='body.width'||key.startsWith('body.origin.')||key==='camera.exposure'||key==='camera.offset'||key==='camera.clock_offset')value/=1000
   if(ix!==undefined)dst[id][+ix]=value
@@ -136,9 +137,9 @@ export function extendKeys(u){
   if(end>k.at(-1).t)k.push({...structuredClone(k.at(-1)),t:end})
 }
 export function nextId(items,prefix,start=0,width=1){
-  const ids=new Set(items.map(x=>x.id))
+  const ids=new Set(items.map(x=>x.id.toLowerCase()))
   for(let i=start;;i++){
     const name=prefix+String(i).padStart(width,'0')
-    if(!ids.has(name))return name
+    if(!ids.has(name.toLowerCase()))return name
   }
 }

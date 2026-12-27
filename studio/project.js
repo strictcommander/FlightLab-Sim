@@ -89,6 +89,9 @@ export function checkLayout(l){
   need(Number.isInteger(l.seed)&&l.seed>=0&&l.seed<=4294967295,'种子须为 0 至 4294967295 的整数')
   need(['black','white_on_black','mixed'].includes(l.style)&&typeof l.symmetric==='boolean'&&['both','all','top','bottom','left','right','front','mid','rear'].includes(l.zone),'标记类型或分区无效')
 }
+export function validCameraName(name){
+  return typeof name==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(name)&&!/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name)
+}
 export function controlsCheck(p,m){
   need(p?.schema==='flightlab.studio/1'&&typeof p.name==='string'&&p.name.trim()&&p.layout&&p.source,'工程头或版本无效')
   checkLayout(p.layout)
@@ -101,10 +104,10 @@ export function controlsCheck(p,m){
   need([z.body,z.background].every(x=>Number.isFinite(x)&&x>=0&&x<=255)&&z.ambient>=0&&z.ambient<=1&&Number.isFinite(z.ambient)&&[z.noise,z.blur].every(x=>Number.isFinite(x)&&x>=0),'检查灰度、环境光、噪声和模糊')
   need(Number.isInteger(z.supersample)&&z.supersample>=1&&z.supersample<=8&&Number.isInteger(z.motion_samples)&&z.motion_samples>=1&&z.motion_samples<=255,'检查空间与时间采样数')
   need(Array.isArray(s.trajectory)&&s.trajectory.length&&s.trajectory.every((k,i)=>Number.isFinite(k.t)&&vec(k.p)&&vec(k.q,4)&&Math.abs(Math.hypot(...k.q)-1)<1e-6&&(!i||k.t>s.trajectory[i-1].t)),'关键帧时间须严格递增，位姿须为有效数值')
-  need(Array.isArray(s.cameras)&&s.cameras.length&&new Set(s.cameras.map(c=>c.id)).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
+  need(Array.isArray(s.cameras)&&s.cameras.length&&new Set(s.cameras.map(c=>String(c.id).toLowerCase())).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
   for(const c of s.cameras){
     const p=c.id+' 的'
-    need(/^cam(?:0|[1-9][0-9]{0,8})$/.test(c.id)&&!('background_image' in c)&&[c.width,c.height].every(v=>Number.isInteger(v)&&v>0&&v<=65535),'相机编号或分辨率无效')
+    need(validCameraName(c.id)&&!('background_image' in c)&&[c.width,c.height].every(v=>Number.isInteger(v)&&v>0&&v<=65535),'相机编号或分辨率无效')
     need(vec(c.K,4)&&Math.min(...c.K.slice(0,2))>0&&vec(c.dist,5),p+'焦距、主点或畸变无效')
     need(vec(c.eye)&&vec(c.target)&&vec(c.up)&&V(c.target).sub(V(c.eye)).cross(V(c.up)).length()>1e-10,p+'位置、目标点和上方向不能共线')
     need([c.offset,c.exposure,c.fps??s.fps,c.clock_offset??0,c.clock_ppm??0].every(Number.isFinite)&&c.exposure>=0&&(c.fps??s.fps)>0&&(c.clock_ppm??0)>-1e6,p+'时间或曝光无效')

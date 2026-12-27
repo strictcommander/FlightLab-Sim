@@ -39,7 +39,7 @@ export class Desktop{
     const u=this.u,s=u.p.scene
     need(u.job.phase!=='running','请等待当前成像任务结束。')
     controlsCheck(u.p,u.v.surface.mesh)
-    if(u.v.report.issues.size)throw Error('有 '+u.v.report.issues.size+' 个标记没有通过检查，请先在布点面板查看清单。')
+    if(u.v.report.conflicts.size)throw Error('有 '+u.v.report.conflicts.size+' 个标记重叠或间距不足，请先在布点面板查看清单。')
     const a=exposureIssues(s)
     if(a.length)throw Error(a[0]+'。请在轨迹或成像面板调整。')
   }
@@ -47,8 +47,10 @@ export class Desktop{
     this.validate()
     const u=this.u,render=action==='render'
     const intro=render?stats(u.p):pair('导出内容','scene.json 和 model.npz')+info('场景含点位和运动轨迹，只能在生成端和独立评估端使用。')
-    const body=intro+'<h3>保存位置</h3>'+folder(u.folder)+(render?info('原图、标定与真值会分开保存。请只把实验允许的输入交给待测算法。'):'')
-    confirm(render?'生成采集数据':'导出米制场景',body,'start:'+action,render?'开始生成':'导出')
+    const count=u.v.report.open.size
+    const warning=count?info(count+' 个标记接触网格开放边，可能无法成整圆。继续会保留现有几何和标记，只在实际连通的网格面上着色。','warn'):''
+    const body=intro+warning+'<h3>保存位置</h3>'+folder(u.folder)+(render?info('原图、标定与真值会分开保存。请只把实验允许的输入交给待测算法。'):'')
+    confirm(render?'生成采集数据':'导出米制场景',body,'start:'+action,count?(render?'保留原布局生成':'保留原布局导出'):(render?'开始生成':'导出'))
   }
   start(action){
     this.validate()
@@ -56,10 +58,10 @@ export class Desktop{
     const preview=action==='preview'
     if(preview)need(!c.drop.includes(i),'这台相机在该帧设置了丢帧，请切换到有效帧。')
     const summary=`${cameraTag(u.ci)} · ${c.id}　#${i}　${c.width} × ${c.height} px　曝光中点 ${fmt(t+c.exposure/2,7)} s`
-    const args={bytes:transfer(pack(u.p,u.v.surface.mesh,true)),cam:+c.id.slice(3),time:t}
+    const args={bytes:transfer(pack(u.p,u.v.surface.mesh,true)),cam:c.id,time:t}
     post(action,args)
     const job=u.job={action,phase:'running',time:t,index:i,rev:this.history.rev,detail:preview?summary:'正在加载网格',summary,
-      done:0,total:action==='render'?estimates(s).images:0,project:u.p.name}
+      done:0,total:action==='render'?estimates(s).images:0,project:u.p.name,boundary:u.v.report.open.size}
     dialog(preview?'精确预览':action==='prepare'?'导出米制场景':'生成采集数据',
       '<div id="jobProgress">'+jobStatus(job)+'</div>',btn('close','后台查看进度',null,'line'),'task')
     this.events.refresh()
@@ -117,6 +119,7 @@ export class Desktop{
     const {data,job}=this.preview
     const changed=this.history.rev!==job.rev
     dialog('精确预览',`<div class="preview"><img alt="成像器输出的灰度原图"></div><div class="previewmeta">${esc(job.summary)} · ${fmt(job.ms/1e3,2)} s</div>`+
+      (job.boundary?info(job.boundary+' 个标记接触开放边，图像保留真实网格边界。','warn'):'')+
       (changed?info('这是上一次预览。当前工程已变化。','warn'):''),
       btn('zoomImage','切换原始像素','zoom','line')+btn('close','完成',null,'primary'),'photo')
     $('.preview img').src='data:image/png;base64,'+data

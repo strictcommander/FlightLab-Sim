@@ -17,6 +17,11 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def valid_camera(name):
+    return (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", name)
+            and not re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name, re.I))
+
+
 def read_capture(path):
     data = sys.stdin.buffer.read() if str(path) == "-" else path.read_bytes()
     require(len(data) >= 32, "工程快照不完整")
@@ -29,8 +34,8 @@ def read_capture(path):
     require(scene["schema"] == "flightlab.forward/1" and scene["mesh"] == "model.npz",
             "仅允许工程目录内的米制网格")
     names = [c["id"] for c in scene["cameras"]]
-    require(names and len(set(names)) == len(names)
-            and all(re.fullmatch(r"cam[0-9]+", s) for s in names), "相机名称不合法")
+    require(names and all(valid_camera(s) for s in names)
+            and len(set(s.casefold() for s in names)) == len(names), "相机名称不合法")
     magic, nv, nf, reserved = struct.unpack_from("<4sIII", data, offset)
     require(magic == b"FLM1" and reserved == 0 and nv >= 3 and nf >= 1
             and offset+16+24*nv+12*nf == len(data), "三角面或坐标数量不符")
@@ -67,7 +72,7 @@ def main():
     require((opts.inline and opts.task == "preview" and opts.out is None) or
             (not opts.inline and opts.out is not None), "仅预览允许通过内存返回图片")
     if opts.task == "preview":
-        require(opts.camera and re.fullmatch(r"cam[0-9]+", opts.camera)
+        require(valid_camera(opts.camera)
                 and opts.time is not None and math.isfinite(opts.time), "缺少相机或开曝光时刻")
     if opts.inline:
         # 预览只通过进程管道返回，临时目录只用于加载当前快照的场景和网格。
