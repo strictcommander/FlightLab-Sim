@@ -49,8 +49,10 @@ def algorithm(stage, hold_camera=3):
         ext = block("attach", ["expand.py", joint / "joint.npz", links, spots, 3, 1, rig], 1, 6450)
         recovered = block("locate", ["relocalize.py", ext / "map.npz", links, spots, tex], 5, 3500)
         final = block("map", ["expand.py", recovered / "recovered.npz", links, spots, 2, 1, rig], 1, 6850)
-        resolved = block("resolved", ["resolve_ids.py", final / "map.npz", spots, links], 1, 4200)
-        model = resolved / "map.npz"
+        resolved = block("identified", ["resolve_ids.py", final / "map.npz", spots, links], 1, 4200)
+        # 一旦统一点号，原来分开的三维变量已合成一个约束，需重新联合求解。
+        refit = block("resolved", ["joint_refine.py", resolved / "map.npz", rig], 1, 6850)
+        model = refit / "map.npz"
         fixed = model
         if phase == "train":
             frozen = block("freeze", ["freeze.py", model], 1, 1050)
@@ -77,6 +79,9 @@ def algorithm(stage, hold_camera=3):
                     identities=resolved, local_surface=local, group_selection=pairset)
 
     blind = solve("train", texture, dark)
+    # 保留三机解与点号冻结后的背景对照。校验结果不再进入建图。
+    blind["radial_check"] = stage("train", "radial_check", [
+        "radial_pairs.py", rig / "canonical"], 1, 1700)
     anon = stage("reserved", "held", ["partition.py", bg], 6, 6300)
     trial = stage("eval", "held_validation", [
         "validation.py", blind["model"], blind["release"] / "identity.npz", blind["geometry"] / "mesh.npz",
@@ -109,6 +114,10 @@ def algorithm(stage, hold_camera=3):
     comparisons = stage("eval", "held_views", ["held_view.py", independent], 1, 1150)
     full["rigid_clock"] = stage("full", "full_rigid_clock", [
         "rigid_clock.py", full["model"]], 1, 3450)
+    # 两个时差诊断只写条件复核，不回写任何图像测量或已经冻结的三维解。
+    for scope, group in (("fold", four), ("full", full)):
+        group["clock_transfer"] = stage(scope, scope+"_clock_transfer", [
+            "clock_transfer.py", group["model"], "--scope", scope], 1, 3450)
     full["camera_replay"] = stage("full", "full_camera_replay", [
         "camera_replay.py", full["model"], full["release"] / "identity.npz", bg], 1, 1570)
     full["pair_pose"] = stage("full", "full_pair_pose", [
