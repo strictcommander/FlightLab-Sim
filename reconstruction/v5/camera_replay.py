@@ -158,7 +158,7 @@ function describe(){
  }else{
   const c=Number(sel.value);
   const tips='青圈为实测，橙十字为投影。点击点号联动三维，点击空处切换单机。';
-  note.textContent=(c>=0?cam(c)+' · '+tracks.ticks[c][current]+' ns　':'灰度缩略图 · 仅显示有支持的点　')+tips;
+  note.textContent=(c>=0?cam(c)+' · '+tracks.ticks[c][current]+' ns　':'灰度缩略图 · 仅显示多机复测无冲突的编号　')+tips;
  }
 }
 function shown(c){return Number(sel.value)<0||Number(sel.value)===c;}

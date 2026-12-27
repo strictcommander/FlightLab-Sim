@@ -63,7 +63,7 @@ def _principal(x):
 def _pack(map_path, identity_path, meta, bgdir=None):
     rig, x, poses, rows, ref, _ = load_map(map_path)
     with np.load(identity_path, allow_pickle=False) as data:
-        valid = data['confirmed']
+        valid = data['track_consistent']
     with np.load(map_path, allow_pickle=False) as data:
         times = data['times']
     if (x.ndim != 2 or x.shape[1] != 3 or valid.shape != (len(x),) or valid.dtype.kind != 'b'
@@ -221,7 +221,7 @@ main{grid-template-columns:minmax(0,1fr)}.viewport{min-height:240px}section{min-
 <div class="spread muted"><span>时间轴高度表示多机同号数，空白表示缺测</span><span id="stamp" class="mono"></span></div>
 </div></div>
 <dialog id="details"><div class="spread"><h2>数据与显示方式</h2><button id="dismiss">关闭</button></div>
-<p id="method"></p><p>黑点位置由本批已确认的三维点和当前位姿计算。多机同号表示这一帧有至少两台相机记录该编号，单机表示只有一台。无相机记录时只显示刚体预测。颜色表示观测支持，不代表独立三角测量或真实精度。</p>
+<p id="method"></p><p>黑点位置由多机复测无冲突的轨迹和当前位姿计算。多机同号表示这一帧有至少两台相机记录该编号，单机表示只有一台。无相机记录时只显示刚体预测。颜色表示观测支持，不代表独立三角测量或真实精度。</p>
 <p>跟随近景仅随点云中心平移，保留实际求解的姿态变化。主轴按已确认点的坐标方差排序，线段按点云在该方向的投影范围绘制。重合的主方向不画，轴的正负不指定机头。世界坐标系采用相对单位。</p>
 <p>使用采集时钟回放，不对位置、旋转或观测插值。位姿缺测与原始帧号不连续处均断开。显示器刷新可能跳过画面，可用前后帧逐个检查。空格控制播放，左右方向键逐帧。</p>
 <p id="lens"></p><table><thead><tr><th>相机</th><th>光心 XYZ</th><th>光轴方向</th></tr></thead><tbody id="cameraTable"></tbody></table>
