@@ -101,7 +101,7 @@ def connect(rig_root,links,dark,first,*others):
         return
     if phase!='full' or len(others)!=1 or len(cams)!=4:
         raise ValueError('整机重建必须有两组独立双机子图')
-    from align import align, AlignmentError
+    from rigid_alignment import align, AlignmentError
     B=load_map(others[0])
     try:
         fit=align(A,B)
