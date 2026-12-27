@@ -132,6 +132,7 @@ def read_views(root):
 
 def motion_evidence(path,root,out,phase):
     from material import classify
+    from motion_depth import append_frame, body_frame, export_motion
     before=time.monotonic()
     m=manifest()
     r,x,p,q,ref,anchor=load_map(path)
@@ -140,7 +141,7 @@ def motion_evidence(path,root,out,phase):
         i,c=int(v['i']),int(v['c'])
         g=image(c,i,m)
         original=cv2.imread(str(Path(root)/(v['name']+'.png')),0)
-        mask,stats=classify(c,i,original,r,p,m,g,full=phase=='full')
+        mask,stats,depth=classify(c,i,original,r,p,m,g,full=phase=='full')
         atomic_png(out/(v['name']+'.png'),mask)
         v['motion']=stats
         v['fg']=int(np.sum(mask==255));v['unknown']=int(np.sum(mask==127))
@@ -152,9 +153,18 @@ def motion_evidence(path,root,out,phase):
         inside=pos[(pos[:,0]>=0)&(pos[:,0]<w)&(pos[:,1]>=0)&(pos[:,1]<h)&(z>0)]
         val=mask[inside[:,1],inside[:,0]]
         v['conflicts']=int(np.sum(val==0));v['verified']=int(np.sum(val==255))
-        return v
+        detail=dict(i=i,c=c,name=v['name'],frame=m['frames'][i],
+                    frames=[m['frames'][j] for j in stats['neighbors']])
+        if depth is None:
+            detail["reason"]="近邻或复核帧不足" if len(detail["frames"])!=4 else stats["status"]
+            return v,detail,None
+        table,detail["counts"]=depth
+        xyz=body_frame(table,*transform(r,p[i],c))
+        return v,detail,append_frame(table,detail["frame"],c,detail["frames"],xyz)
     with ThreadPoolExecutor(max_workers=workers()) as pool:
-        result=list(pool.map(one,items))
+        rows=list(pool.map(one,items))
+    result=[v for v,_,_ in rows]
+    export_motion(out,[d for _,d,_ in rows],[t for _,_,t in rows if t is not None])
     write_json(out/'views.json',result)
     print('运动证据',len(result),'增加',sum(v['motion']['added'] for v in result),
           '冲突',sum(v['motion']['rejected'] for v in result),'用时',round(time.monotonic()-before,1))

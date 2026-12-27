@@ -183,7 +183,7 @@ def _pixels(out, gray, frames, xy, noise, tracks, positive, negative):
 
 
 def classify(c, i, mask, rig, poses, meta, gray, *, full=False):
-    """返回新三值掩码和可序列化的实测计数。输入掩码原样保留。
+    """返回新三值掩码、实测计数和可选的同机多时刻深度表。输入掩码原样保留。
 
     0 为可靠背景，127 为遮挡或未知，255 为已有或经多时刻支持的刚体材料。
     资料不足的原因通过状态字段明示；不能把证据不足算作通过。
@@ -204,25 +204,31 @@ def classify(c, i, mask, rig, poses, meta, gray, *, full=False):
     metrics = dict(c=c, i=i, neighbors=js, cells=0, tested=0, consistent=0,
                    contradicted=0, added=0, rejected=0, status="缺少前后独立训练观测")
     if k == 0 or k == len(times)-1 or len(js) < 3:
-        return out, metrics
+        return out, metrics, None
     xy, noise = _cells(gray, mask)
     metrics["cells"] = len(xy)
     if not len(xy):
         metrics["status"] = "没有可辨识的双向纹理"
-        return out, metrics
+        return out, metrics, None
     trusted = mask[xy[:, 1].astype(int), xy[:, 0].astype(int)] == 255
     K, D = rig["K"][c], rig["dist"][c]
     rays = _rays(xy, K, D)
-    tracks, frames = [], []
+    tracks, frames, models = [], [], []
     for j in js:
         frame = image(c, j, meta)
         model = _model(c, i, j, rig, poses)
         track = _measure(gray, frame, xy, noise, rays, K, D, model, trusted)
         if track is None:
             metrics["status"] = "缺少原有支持区的有效光流或相对运动不可辨"
-            return out, metrics
+            return out, metrics, None
+        models.append(model)
         tracks.append(track)
         frames.append(frame)
+    # 这份表只用于独立检查，不参与掩码、标记点位或位姿的计算。
+    depth = None
+    if len(tracks) == 4:
+        from motion_depth import from_tracks
+        depth = from_tracks(xy, rays, trusted, tracks, models, js, K, D, _TWO)
     positive, negative, tested = _geometry(xy, tracks)
     _pixels(out, gray, frames, xy, noise, tracks, positive, negative)
     metrics.update(tested=int(tested.sum()), consistent=int(positive.sum()),
@@ -231,4 +237,4 @@ def classify(c, i, mask, rig, poses, meta, gray, *, full=False):
                    epipolar_sigma=[float(p["sigma"]) for p in tracks],
                    valid=[int(p["valid"].sum()) for p in tracks],
                    status="完成" if tested.any() else "缺少可共同检验的轨迹")
-    return out, metrics
+    return out, metrics, depth
