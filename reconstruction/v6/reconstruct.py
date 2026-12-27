@@ -81,6 +81,12 @@ def algorithm(stage, hold_camera=3):
     trial = stage("eval", "held_validation", [
         "validation.py", blind["model"], blind["release"] / "identity.npz", blind["geometry"] / "mesh.npz",
         texture, dark, anon, bg], 4, 5300)
+    # 同机轨迹提名只接触外观表及直接光流，原始留机检验不受影响。
+    paths = stage("eval", "track_proposals", [
+        "track_comparison.py", "propose", trial / "appearance.npz", trial / "camera_tracks.npy"], 1, 1000)
+    track_trial = stage("eval", "track_comparison", [
+        "track_comparison.py", "evaluate", paths / "paths.npz", blind["model"],
+        blind["release"] / "identity.npz", trial / "validation.npz"], 1, 1000)
     diagnosis = stage("eval", "diagnosis", [
         "diagnose.py", blind["model"], trial / "validation.npz"], 1, 800)
     transfer = stage("eval", "crossview", ["crossview.py", blind["model"],
@@ -108,7 +114,8 @@ def algorithm(stage, hold_camera=3):
     full["pair_pose"] = stage("full", "full_pair_pose", [
         "pair_pose.py", full["model"], full["group_selection"] / "selection.json"], 1, 1460)
     return dict(manifest=split / "split" / "manifest.json", training=blind,
-                held=trial, diagnosis=diagnosis, simultaneous=transfer, reconstruction=full,
+                held=trial, track_labels=paths, track_comparison=track_trial, diagnosis=diagnosis,
+                simultaneous=transfer, reconstruction=full,
                 temporal_training=four, temporal_validation=independent, comparisons=comparisons)
 
 
