@@ -42,6 +42,17 @@ def read(folder):
     return report, ordered, view[has], pixel[has], truth[has], prediction[has], fp
 
 
+def cdf(old, new, target):
+    # 分母是真实前景采样数。漏掉的视线即使放宽误差容限也不能算成功。
+    steps = np.arange(0, 1001, dtype=float) / 1000
+    pair = np.isfinite(old) & np.isfinite(new)
+    counts = {}
+    for name, errors in [("old", old), ("new", new), ("old_paired", old[pair]), ("new_paired", new[pair])]:
+        ordered = np.sort(errors)
+        counts[name] = np.searchsorted(ordered, steps, side="right").tolist()
+    return dict(step_m=.001, minimum_m=0., maximum_m=1., target=int(target), paired=int(pair.sum()), counts=counts)
+
+
 def compare(earlier, later):
     a, order, view, pixel, truth, p, f0 = read(earlier)
     b, order2, v2, w2, z2, q, f1 = read(later)
@@ -69,6 +80,7 @@ def compare(earlier, later):
                       gained_m=stats(e1[gain]), lost_m=stats(e0[loss]))
         if record["common"] + record["neither"] + int(gain.sum()) + int(loss.sum()) != record["truth"]:
             raise ValueError("共同命中与各互斥分项不闭合")
+        record["cdf"] = cdf(e0[choose], e1[choose], choose.sum())
         result[name] = record
     return dict(mode=a["mode"], samples=a["settings"], groups=result,
                 meaning="首交深度沿相机光轴。变化量为后一次绝对误差减去前一次。以全部真实命中计覆盖。")
