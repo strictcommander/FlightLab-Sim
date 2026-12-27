@@ -265,10 +265,75 @@ def build(root, description, version, filename="index.html"):
     print(f"归档核对完成，共 {len(stages)} 个阶段，用时 {duration:.2f} 秒")
 
 
+def build_real(root, version, earlier, filename="index.html"):
+    p=root.resolve(strict=True)
+    valid(filename==Path(filename).name and filename.endswith(".html"),"页面名称不合法")
+    dataset=read(p/"运行/manifest.json")
+    docs=read(p/"独立验证/分组/summary.json")
+    study=docs["camera"]
+    frames=records(p/"独立验证/分组/camera_frames.csv")
+    held=escape(docs["held_camera"])
+    note=f"与{earlier}同观测复算/"
+    change=read(p/note/"summary.json")
+    old=change["earlier"]
+    new=change["later"]
+    shared=change["shared_rows"]
+    main=study["raw"]
+    checks=study["scheduled"]
+    valid(sum(int(r["observations"]) for r in frames)==main["observations"],"留机配对分母不符")
+    valid(study["unsolved"]+study["no_pairs"]+main["unique_times"]==checks,"可核验时刻分母不符")
+    valid(change["camera"]==docs["held_camera"] and main["observations"]==new["all"]["distance_px"]["n"],"检测集合不对应")
+    valid(isclose(new["all"]["distance_px"]["median"],main["p50"],abs_tol=1e-5),"留机偏差复算失败")
+    outline=study["outline"]
+    parts=[f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{escape(version)} · {held} 实拍留机复核</title><style>{STYLE}</style><main>
+<header><strong>飞机运动测量　/　{escape(version)}　/　实拍留机</strong><span>{held}</span></header>
+<h1>用三台相机预测第四台的画面</h1>
+<p>前三台相机用 {checks} 个时刻建图。{held} 只提供静态背景，模型冻结后才读取它的运动画面。偏差是预测像点与程序按外观指认的黑点之间的距离，单位为原图像素。</p>
+<p>可比较 {main["unique_times"]} 个时刻，另有 {study["unsolved"]} 个时刻无位姿、{study["no_pairs"]} 个时刻有位姿但无配对。共计 {main["observations"]:,} 次配对，落在检测半径内 {main["inside"]:,} 次，偏差不超过 2 px 且在镜头前方的有 {main["within_2px"]:,} 次。</p>
+<nav>"""]
+    for item,caption in [("独立验证/分组/camera_frames.csv","逐帧记录"),("独立验证/分组/camera_points.csv","逐点记录"),
+                         ("独立验证/分组/camera_missing.csv","失败时段"),(note+"observations.csv","同一批原图检测"),(note+"frames.csv","同一时刻对照")]:
+        parts.append(link(p,item,caption))
+    parts.append(f"""</nav><div class="scroll">{figure(frames,dataset['frames'])}</div>
+<p class="note">蓝点为每帧偏差中位数，下方为配对次数。红线表示无位姿，灰线表示有位姿但无配对，背景和留出时段留空。图中保留大偏差。</p>""")
+    def row(key,data):
+        r=data["distance_px"]
+        return [key,format(r["n"],","),data["times"],number(r.get("median")),number(r.get("p95")),
+                number(data["frame_median_px"].get("median")),format(data["in_radius"],",")]
+    parts.append("<h2>不同版本在同一批原图检测上的偏差</h2>")
+    parts.append(table(["范围","配对数","时刻数","中位 / px","P95 / px","逐帧中位 / px","半径内"],
+        [row(earlier+" 全部",old["all"]),row(version+" 全部",new["all"]),
+         row(earlier+" 共同",old["shared"]),row(version+" 共同",new["shared"]),
+         row(earlier+" 独有",old["only_this"]),row(version+" 独有",new["only_this"])]))
+    df=change["frame_median_comparison"]
+    dy=change["observation_comparison"]
+    parts.append(f"""<p>两轮中原片时刻、机位、检测号、中心坐标和半径完全一致的有 {shared:,} 次。{dy["improved"]:,} 次偏差减小，{dy["worse"]:,} 次增大，{dy["tied"]:,} 次持平。逐帧先算中位数，共同的 {change["shared_times"]} 个时刻中有 {df["improved"]} 个改善、{df["worse"]} 个变差、{df["tied"]} 个持平。</p>
+<p class="note">逐帧中位列把各帧偏差中位数再取中位数。程序仍可能把不同的三维点号配给同一处黑点。两版使用同一次拍摄，表内结果不能直接表示毫米精度或换机型表现。</p>
+<h2>轮廓能验证到哪里</h2>
+<p>预定 {outline["requested"]} 个画面，可核对 {outline["observed"]} 个。已知像素上的轮廓交并比为 {number(100*outline["known_pixel_iou"] if outline["known_pixel_iou"] is not None else None,1)}%。未知像素共 {outline["unknown"]:,} 个，未计入交并比。{outline["boundary_px"]:,} 个边界像素中只有 {outline["boundary_known"]:,} 个具备可比较标签。</p>
+<p>轮廓由同一套图像观测提取。物体缺失、手部遮挡和不可辨区域都会影响可检验范围。轮廓一致也不能确定机翼厚度或凹陷深度。</p><footer>""")
+    for item,caption in [("独立验证/分组/summary.json","留机统计"),(note+"summary.json","配对统计"),("独立验证/contours.json","轮廓记录")]:
+        parts.append(link(p,item,caption)+"　")
+    parts.append("</footer></main></html>")
+    with (p/filename).open("x",encoding="utf8") as fp:
+        fp.write("".join(parts))
+    print("复核完成",held,checks,shared)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
-    parser.add_argument("--description",required=True)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--description",help="合成试验名称")
+    mode.add_argument("--earlier",help="同一批原始画面上用于配对复核的先前版本")
     parser.add_argument("--version",required=True)
+    parser.add_argument("--filename",default="index.html")
     o=parser.parse_args()
-    build(o.root,o.description,o.version)
+    if o.earlier is not None:
+        import re
+        if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)?",o.earlier):
+            parser.error("对照版本号不合法")
+        build_real(o.root,o.version,o.earlier,o.filename)
+    else:
+        build(o.root,o.description,o.version,o.filename)
