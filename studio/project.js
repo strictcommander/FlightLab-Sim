@@ -87,30 +87,35 @@ export function controlsCheck(p,m){
   need(p?.schema==='flightlab.studio/1'&&typeof p.name==='string'&&p.name.trim()&&p.layout&&p.source,'工程头或版本无效')
   const s=p.scene
   need(s?.schema==='flightlab.forward/1'&&s.mesh==='model.npz','场景版本不兼容')
-  need(Number.isInteger(s.seed)&&s.seed>=0&&Number.isInteger(s.frames)&&s.frames>=1&&s.fps>0&&Number.isFinite(s.fps),'检查随机种子、帧数和帧率')
+  need(Number.isSafeInteger(s.seed)&&s.seed>=0&&Number.isInteger(s.frames)&&s.frames>=1&&s.frames<=2147483647&&s.fps>0&&Number.isFinite(s.fps),'检查随机种子、帧数和帧率')
   need(['png','bmp'].includes(s.format)&&s.imaging&&vec(s.imaging.light)&&norm(s.imaging.light)>0,'检查图像格式与光照方向')
+  const z=s.imaging
+  need([z.body,z.background].every(x=>Number.isFinite(x)&&x>=0&&x<=255)&&z.ambient>=0&&z.ambient<=1&&Number.isFinite(z.ambient)&&[z.noise,z.blur].every(x=>Number.isFinite(x)&&x>=0),'检查灰度、环境光、噪声和模糊')
+  need(Number.isInteger(z.supersample)&&z.supersample>=1&&z.supersample<=8&&Number.isInteger(z.motion_samples)&&z.motion_samples>=1&&z.motion_samples<=255,'检查空间与时间采样数')
   need(s.trajectory?.length&&s.trajectory.every((k,i)=>Number.isFinite(k.t)&&vec(k.p)&&vec(k.q,4)&&Math.abs(Math.hypot(...k.q)-1)<1e-6&&(!i||k.t>s.trajectory[i-1].t)),'关键帧时间须严格递增，位姿须为有效数值')
   need(s.cameras?.length&&new Set(s.cameras.map(c=>c.id)).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
   for(const c of s.cameras){
     const p=c.id+' 的'
-    need(/^cam[0-9]+$/.test(c.id)&&[c.width,c.height].every(v=>Number.isInteger(v)&&v>0),'相机编号或分辨率无效')
+    need(/^cam[0-9]+$/.test(c.id)&&[c.width,c.height].every(v=>Number.isInteger(v)&&v>0&&v<=65535),'相机编号或分辨率无效')
     need(vec(c.K,4)&&Math.min(...c.K.slice(0,2))>0&&vec(c.dist,5),p+'焦距、主点或畸变无效')
     need(vec(c.eye)&&vec(c.target)&&vec(c.up)&&V(c.target).sub(V(c.eye)).cross(V(c.up)).length()>1e-10,p+'位置、目标点和上方向不能共线')
-    need([c.offset,c.exposure,c.fps??s.fps,c.clock_offset??0,c.clock_ppm??0].every(Number.isFinite)&&c.exposure>=0&&(c.fps??s.fps)>0,p+'时间或曝光无效')
-    need(Array.isArray(c.drop)&&c.drop.every(i=>Number.isInteger(i)&&i>=0&&i<s.frames)&&new Set(c.drop).size===c.drop.length,p+'丢帧序号越界或重复')
+    need([c.offset,c.exposure,c.fps??s.fps,c.clock_offset??0,c.clock_ppm??0].every(Number.isFinite)&&c.exposure>=0&&(c.fps??s.fps)>0&&(c.clock_ppm??0)>-1e6,p+'时间或曝光无效')
+    need(Array.isArray(c.drop)&&c.drop.length<s.frames&&c.drop.every(i=>Number.isInteger(i)&&i>=0&&i<s.frames)&&new Set(c.drop).size===c.drop.length,p+'丢帧序号越界、重复或包含全部帧')
   }
   need(Array.isArray(s.markers)&&new Set(s.markers.map(x=>x.id)).size===s.markers.length,'标记编号不能重复')
   for(const x of s.markers){
-    need(typeof x.id==='string'&&x.id.length>0&&Number.isInteger(x.face)&&x.face>=0&&3*x.face<m.idx.length&&vec(x.bary)&&Math.abs(x.bary.reduce((a,b)=>a+b,0)-1)<1e-7&&Math.min(...x.bary)>=-1e-10,'标记的附着位置无效')
+    need(typeof x.id==='string'&&/^[\w][\w.-]*$/.test(x.id)&&Number.isInteger(x.face)&&x.face>=0&&3*x.face<m.idx.length&&vec(x.bary)&&Math.abs(x.bary.reduce((a,b)=>a+b,0)-1)<1e-7&&Math.min(...x.bary)>=0,'标记的附着位置无效')
     need(Number.isFinite(x.radius)&&x.radius>0&&(x.style==='black'||x.style==='white_on_black'&&Number.isFinite(x.outer_radius)&&x.outer_radius>x.radius),'标记类型或半径无效')
   }
 }
 export function exposureIssues(s){
-  if(s.trajectory.length===1)return []
-  let first=s.trajectory[0].t,last=s.trajectory.at(-1).t,issues=[]
+  let issues=[]
+  if(s.imaging.motion_samples<2&&s.cameras.some(c=>c.exposure>0))issues.push('非零曝光至少需要 2 次时间采样')
+  if(s.trajectory.length===1)return issues
+  let first=s.trajectory[0].t,last=s.trajectory.at(-1).t
   for(const c of s.cameras){
     const a=tick(s,c,0),b=tick(s,c,s.frames-1)+c.exposure
-    if(a<first-1e-10||b>last+1e-10)issues.push(c.id+' 需要轨迹覆盖 '+fmt(a,6)+' 至 '+fmt(b,6)+' 秒')
+    if(a<first||b>last)issues.push(c.id+' 需要轨迹覆盖 '+fmt(a,6)+' 至 '+fmt(b,6)+' 秒')
   }
   return issues
 }
