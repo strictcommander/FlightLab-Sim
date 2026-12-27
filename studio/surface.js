@@ -1,7 +1,7 @@
 // 所有面编号都属于输入网格。空间索引仅间接访问，不允许为加速而重排面表。
 import {BufferGeometry,BufferAttribute,Vector3,Triangle,Plane,Ray,DoubleSide} from 'three'
 import {MeshBVH} from 'three-mesh-bvh'
-import {diskRadius,need,V} from './project.js'
+import {diskRadius,need,V,checkLayout} from './project.js'
 const vec=()=>new Vector3()
 const clamp=x=>Math.min(1,Math.max(0,x))
 function edgeKey(n,a,b){return a<b?a*n+b:b*n+a}
@@ -195,9 +195,7 @@ export function makeMarker(o,style,id,where){
   return m
 }
 export function allocate(surface,o){
-  need(Number.isInteger(o.count)&&o.count>0&&o.count<=2000,'标记数量须为 1 至 2000 的整数')
-  need(o.padding>=0&&o.diameter>0&&o.inner>0&&o.inner<1&&o.whiteFraction>=0&&o.whiteFraction<=1,'检查直径、间距和白芯比例')
-  need(Number.isInteger(o.seed)&&o.seed>=0&&o.seed<=4294967295,'种子须为 0 至 4294967295 的整数')
+  checkLayout(o)
   need(!o.symmetric||!['left','right'].includes(o.zone),'左右对称不能与单侧区域同时使用')
   const rand=seeded(o.seed),patches=[],budget=Math.max(2000,320*o.count)
   const lists=[]

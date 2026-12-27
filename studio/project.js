@@ -83,8 +83,16 @@ export function checkMesh(m){
   return m
 }
 export function diskRadius(m){return m.style==='white_on_black'?m.outer_radius:m.radius}
+export function checkLayout(l){
+  need(l&&Number.isInteger(l.count)&&l.count>0&&l.count<=2000,'标记数量须为 1 至 2000 的整数')
+  need([l.padding,l.diameter,l.inner,l.whiteFraction,l.tolerance].every(Number.isFinite)&&l.padding>=0&&l.diameter>0&&l.inner>0&&l.inner<1&&l.whiteFraction>=0&&l.whiteFraction<=1&&l.tolerance>=0,'请检查直径、间距、白芯比例和镜像容差')
+  need(Number.isInteger(l.seed)&&l.seed>=0&&l.seed<=4294967295,'种子须为 0 至 4294967295 的整数')
+  need(['black','white_on_black','mixed'].includes(l.style)&&typeof l.symmetric==='boolean'&&['both','all','top','bottom','left','right','front','mid','rear'].includes(l.zone),'标记类型或分区无效')
+}
 export function controlsCheck(p,m){
   need(p?.schema==='flightlab.studio/1'&&typeof p.name==='string'&&p.name.trim()&&p.layout&&p.source,'工程头或版本无效')
+  checkLayout(p.layout)
+  need(typeof p.source.name==='string'&&typeof p.source.credit==='string','模型来源字段无效')
   const s=p.scene
   need(s?.schema==='flightlab.forward/1'&&s.mesh==='model.npz','场景版本不兼容')
   need(Number.isSafeInteger(s.seed)&&s.seed>=0&&Number.isInteger(s.frames)&&s.frames>=1&&s.frames<=2147483647&&s.fps>0&&Number.isFinite(s.fps),'检查随机种子、帧数和帧率')
@@ -92,15 +100,17 @@ export function controlsCheck(p,m){
   const z=s.imaging
   need([z.body,z.background].every(x=>Number.isFinite(x)&&x>=0&&x<=255)&&z.ambient>=0&&z.ambient<=1&&Number.isFinite(z.ambient)&&[z.noise,z.blur].every(x=>Number.isFinite(x)&&x>=0),'检查灰度、环境光、噪声和模糊')
   need(Number.isInteger(z.supersample)&&z.supersample>=1&&z.supersample<=8&&Number.isInteger(z.motion_samples)&&z.motion_samples>=1&&z.motion_samples<=255,'检查空间与时间采样数')
-  need(s.trajectory?.length&&s.trajectory.every((k,i)=>Number.isFinite(k.t)&&vec(k.p)&&vec(k.q,4)&&Math.abs(Math.hypot(...k.q)-1)<1e-6&&(!i||k.t>s.trajectory[i-1].t)),'关键帧时间须严格递增，位姿须为有效数值')
-  need(s.cameras?.length&&new Set(s.cameras.map(c=>c.id)).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
+  need(Array.isArray(s.trajectory)&&s.trajectory.length&&s.trajectory.every((k,i)=>Number.isFinite(k.t)&&vec(k.p)&&vec(k.q,4)&&Math.abs(Math.hypot(...k.q)-1)<1e-6&&(!i||k.t>s.trajectory[i-1].t)),'关键帧时间须严格递增，位姿须为有效数值')
+  need(Array.isArray(s.cameras)&&s.cameras.length&&new Set(s.cameras.map(c=>c.id)).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
   for(const c of s.cameras){
     const p=c.id+' 的'
-    need(/^cam[0-9]+$/.test(c.id)&&[c.width,c.height].every(v=>Number.isInteger(v)&&v>0&&v<=65535),'相机编号或分辨率无效')
+    need(/^cam(?:0|[1-9][0-9]{0,8})$/.test(c.id)&&!('background_image' in c)&&[c.width,c.height].every(v=>Number.isInteger(v)&&v>0&&v<=65535),'相机编号或分辨率无效')
     need(vec(c.K,4)&&Math.min(...c.K.slice(0,2))>0&&vec(c.dist,5),p+'焦距、主点或畸变无效')
     need(vec(c.eye)&&vec(c.target)&&vec(c.up)&&V(c.target).sub(V(c.eye)).cross(V(c.up)).length()>1e-10,p+'位置、目标点和上方向不能共线')
     need([c.offset,c.exposure,c.fps??s.fps,c.clock_offset??0,c.clock_ppm??0].every(Number.isFinite)&&c.exposure>=0&&(c.fps??s.fps)>0&&(c.clock_ppm??0)>-1e6,p+'时间或曝光无效')
     need(Array.isArray(c.drop)&&c.drop.length<s.frames&&c.drop.every(i=>Number.isInteger(i)&&i>=0&&i<s.frames)&&new Set(c.drop).size===c.drop.length,p+'丢帧序号越界、重复或包含全部帧')
+    need(s.frames-c.drop.length===1||(1+(c.clock_ppm??0)*1e-6)*1e9>=(c.fps??s.fps),p+'时间戳精度不足')
+    need(Number.isFinite(tick(s,c,s.frames-1)+c.exposure),p+'拍摄时长超出数值范围')
   }
   need(Array.isArray(s.markers)&&new Set(s.markers.map(x=>x.id)).size===s.markers.length,'标记编号不能重复')
   for(const x of s.markers){
@@ -138,13 +148,13 @@ export function pack(p,m,capture=false){
 export function unpackMesh(buf,off=0){
   need(off%8===0&&off>=0&&off+16<=buf.byteLength&&decoder.decode(new Uint8Array(buf,off,4))==='FLM1','网格头无效')
   const h=new DataView(buf,off,16),nv=h.getUint32(4,true),nf=h.getUint32(8,true)
-  need(off+16+24*nv+12*nf===buf.byteLength,'网格字节数不一致')
+  need(h.getUint32(12,true)===0&&off+16+24*nv+12*nf===buf.byteLength,'网格字节数不一致')
   return checkMesh({pos:new Float64Array(buf,off+16,nv*3),idx:new Uint32Array(buf,off+16+nv*24,nf*3)})
 }
 export function unpack(buf){
   need(buf.byteLength>32&&decoder.decode(new Uint8Array(buf,0,4))==='FLS1','请选择飞行工坊保存的 .fls 工程')
   const h=new DataView(buf,0,16),n=h.getUint32(4,true),off=h.getUint32(8,true)
-  need(n>0&&off===16+Math.ceil(n/8)*8&&off<buf.byteLength,'工程元数据长度错误')
+  need(h.getUint32(12,true)===0&&n>0&&off===16+Math.ceil(n/8)*8&&off<buf.byteLength,'工程元数据长度错误')
   const p=JSON.parse(decoder.decode(new Uint8Array(buf,16,n))),mesh=unpackMesh(buf,off)
   controlsCheck(p,mesh)
   return {p,mesh}
