@@ -476,7 +476,7 @@ def _stereo(cams, vertices, end, normals, idx, state, origin, pitch, min_ncc):
         rows = np.arange(len(which))
         peak = scores[rows, :, chosen].min(axis=1)
         peaks[which] = np.where(np.isfinite(peak), peak, np.nan)
-        # 仅承认三对独立匹配都具有唯一、相同、且位于搜索区间内部的峰。
+        # 三幅图两两匹配，共享同一组纹理。要求三对的唯一峰一致且位于搜索区间内部。
         unique = (scores == scores.max(axis=2, keepdims=True)).sum(axis=2) == 1
         accept = (np.all(winners == chosen[:, None], axis=1) & unique.all(axis=1)
                   & (peak >= min_ncc) & (chosen > 0) & (chosen < len(fractions)-1)
@@ -595,8 +595,10 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
     vertices, matched, peaks, sample, eligible = _stereo(
         cams, hull, end, normals, choices, state, origin, pitch, min_ncc)
     stereo_done = time.perf_counter()
-    # 每面置信度是获得独立三视图深度匹配的顶点比例，不解释为概率。
-    confidence = matched[faces].mean(axis=1).astype(np.float32)
+    # 每面置信度是获得三视图深度匹配的顶点比例，不解释为概率。
+    tex_count = matched[faces].sum(axis=1)
+    face_counts = np.bincount(tex_count, minlength=4)
+    confidence = (tex_count / 3.).astype(np.float32)
     rows = _verify(cams, xyz, vertices, faces, confidence, pitch)
     with (out/'mesh.npz').open('xb') as stream:
         np.savez(stream, vertices=vertices, faces=faces.astype(np.int32), confidence=confidence,
@@ -620,8 +622,9 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
         'grid_shape': list(state.shape), 'grid_unknown': int((state == 0).sum()),
         'grid_interior': int((state == 1).sum()), 'excluded_uncertain_boundary_faces': omitted,
         'stereo_candidates': eligible, 'stereo_vertices': int(matched.sum()),
-        'moved_vertices': int((sample > 1).sum()), 'stereo_faces': int((confidence == 1).sum()),
-        'envelope_only_faces': int((confidence == 0).sum()),
+        'moved_vertices': int((sample > 1).sum()), 'stereo_faces': int(face_counts[3]),
+        'envelope_only_faces': int(face_counts[0]),
+        'faces_by_matched_vertices': face_counts.tolist(),
         'same_view_bracketed_faces': int(np.all(constraints[faces]>0,axis=1).sum()),
         'point_count': len(rows),
         'point_status': {key: sum(row[-1] == key for row in rows) for key in sorted({r[-1] for r in rows})},
@@ -631,14 +634,14 @@ def reconstruct(views, xyz, out, *, cells=112, iterations=4, min_ncc=.8):
         'total_seconds': times[-1] - start,
         '说明': [
             '外包络在有多视图支持的可行体与实测背景之间。未获同视图内外证据的外界面仅是上界，不能充当观测面。',
-            '分类使用图像级前景与未知的对数似然比，参数存在视图记录。未支持的未知格不产生三角面。',
-            'same_view_bracketed 标记同视图同体素边的内外证据，二分精度不等于物理精度。',
+            '每幅图按投影所在的像素分类。任一明确背景都排除该格点，未知既不支持也不排除。',
+            'same_view_bracketed 要求同一视图看到一条体素边内外的前景和背景。面上三个顶点的证据可来自不同视图。',
             '坐标及距离沿用输入机体系相对单位。点序号、视图序号、面序号从 0 开始。',
             '格点位置为 grid_origin + grid_pitch * [i,j,k]。-1 为背景，0 为证据不足，1 为至少两幅前景且没有背景冲突。',
             '图外和 127 不作背景投票。只有在所有完整视图视场内才支持建面，未知格点不参与造面，开放边界不补面。',
             '轮廓交集给出体积外包络。真实凹陷和遮挡区域仍可能未知，无纹理证据的面不算实测表面。',
-            '每面 confidence 是有三视图纹理证据的顶点比例。视线按半格检查，自遮挡的细节受空间采样限制。',
-            'stereo_sample 为 -1 表示无匹配。1 至 8 对应从包络到内部边端等分八份的 0 至 7/8 位置。',
+            'faces_by_matched_vertices 依次列出有 0、1、2、3 个纹理测深顶点的面数。confidence 是顶点比例，不能据此确认整个面。',
+            '视线按半格检查，自遮挡受空间采样限制。二分精度不等于物理精度。stereo_sample 为 -1 表示无匹配。1 至 8 对应从包络到内部边端等分八份的 0 至 7/8 位置。',
             '三维点坐标未参与造面，分割使用刚性观测。near 表示到最近三角面不超过一个格子体对角线，不能证明物理接触。normal_offset 沿该面外法向取正。'
         ]
     }
