@@ -146,16 +146,36 @@ def quality(rows):
                 supported_and_repeated=group(rows[(rows[:,11]==1)&(rows[:,12]==1)]))
 
 
+def union_triangles(u, faces, shape):
+    """按整数像素取各三角面并集。共享顶点只舍入一次，按块限制内存。"""
+    rounded=np.rint(u)
+    if (not np.all(np.isfinite(rounded)) or np.any(rounded<np.iinfo(np.int32).min)
+            or np.any(rounded>np.iinfo(np.int32).max)):
+        raise ValueError("投影超出可绘制整数坐标范围")
+    pixels=rounded.astype(np.int32)
+    mask=np.zeros(shape,np.uint8)
+    h,w=shape
+    for start in range(0,len(faces),131072):
+        tri=pixels[faces[start:start+131072]]
+        a,b,c=tri[:,0],tri[:,1],tri[:,2]
+        lo=np.minimum(np.minimum(a,b),c)
+        hi=np.maximum(np.maximum(a,b),c)
+        inside=(lo[:,0]>=0)&(lo[:,1]>=0)&(hi[:,0]<w)&(hi[:,1]<h)
+        # 两轴跨度均至多 1 且三点在画面内时，不存在不在顶点集里的边界或内部像素。
+        tiny=inside & (hi[:,0]-lo[:,0].astype(np.int64)<=1) & (hi[:,1]-lo[:,1].astype(np.int64)<=1)
+        xy=tri[tiny].reshape(-1,2)
+        mask[xy[:,1],xy[:,0]]=1
+        for poly in tri[~tiny]:
+            cv2.fillConvexPoly(mask,poly,1)
+    return mask
+
+
 def projected_area(r,x,f,pose,c,shape):
     u,z=rig_project(r,x@pose[0].T+pose[1],c)
     if np.any(z<=0):
         raise ValueError('网格跨越针孔')
     # 逐三角形在原片像素上取并集，内部未观测的开口不填补。
-    mask=np.zeros(shape,np.uint8)
-    polys=np.rint(u[f]).astype(np.int32)
-    for poly in polys:
-        cv2.fillConvexPoly(mask,poly,1)
-    return mask
+    return union_triangles(u,f,shape)
 
 
 def silhouette_error(mask,pred):
