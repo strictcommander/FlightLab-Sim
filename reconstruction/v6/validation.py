@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import cv2
 from scipy.spatial import cKDTree
-from clips import manifest,image,workers,write_json
+from clips import manifest,image,workers,write_json,read_support
 from identity import summary
 from detect_all import read
 from grow import load_map,rig_project,solve_pose
@@ -186,7 +186,7 @@ def one_outline(m,bgdir,c,i,det,indices,r,v,f,pose):
         return dict(c=c,i=i,status='too_few_independent_seeds',seed_count=len(indices))
     g=image(c,i,m)
     bg,sigma=[cv2.imread(str(Path(bgdir)/f'{k}{c}.png'),0) for k in ('bg','sigma')]
-    mask=segment(g,bg,sigma,det,det[indices,:2])
+    mask=segment(g,bg,sigma,det,det[indices,:2],background_ok=read_support(bgdir,c,g.shape))
     pred=projected_area(r,v,f,pose,c,g.shape)
     return dict(c=c,i=i,status='ok',seed_count=len(indices),**silhouette_error(mask,pred))
 

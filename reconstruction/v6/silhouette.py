@@ -246,16 +246,21 @@ def _body(gray, possible, strong, pos, neg, background, static):
     return body, ambiguous
 
 
-def segment(gray, bg, sigma, spots, rigid_xy, other_xy=None):
+def segment(gray, bg, sigma, spots, rigid_xy, other_xy=None, *, background_ok):
     """返回 uint8 掩码。0 为背景，255 为刚性目标支持，127 为遮挡或未知。
 
+    background_ok 的 255 仅表示背景在多数预留时刻可复现，不保证物理上无遮挡。
     spots 可传 observations.detect_detail 的 N×11 或 detect 的 N×5。
     rigid_xy 必须为当帧实际观测。other_xy 只传独立证实的异运动观测，
     未通过匹配、暂时不可见或仅有姿态投影的点不得冒充异运动观测。
     """
     noise, features, xy, other = _inputs(gray, bg, sigma, spots, rigid_xy, other_xy)
     static, strong, possible, background = _evidence(gray, bg, noise)
-    mask = _exterior(static)
+    if (background_ok.shape != gray.shape or background_ok.dtype != np.uint8
+            or np.any((background_ok != 0) & (background_ok != 255))):
+        raise ValueError("背景支持必须为同尺寸的二值图")
+    # 背景须同时满足跨时刻稳定、当前像素相容和外缘连通。未知不作前景。
+    mask = _exterior(cv2.bitwise_and(static, background_ok))
     if not len(xy):
         return mask
     pos = _anchors(gray, noise, features, xy, strong, True)

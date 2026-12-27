@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
 import numpy as np
-from clips import manifest, image, workers, write_json
+from clips import manifest, image, workers, write_json, read_support
 from keypoints import atomic_png, backgrounds
 from grow import load_map, rig_project
 from bundle import project_rows
@@ -85,6 +85,7 @@ def masks(path,dark,bgdir,out,n):
     before=time.monotonic()
     m=manifest()
     bg=backgrounds(bgdir,range(m['blind'] if os.environ['PHASE']=='train' else len(m['streams'])))
+    stationary=[read_support(bgdir,c,ref.shape) for c,(ref,_) in enumerate(bg)]
     h,w=bg[0][0].shape
     data,selected=choose(path,n,w,h)
     r,x,p,q,xy=data
@@ -92,7 +93,7 @@ def masks(path,dark,bgdir,out,n):
         i,c,score,direction,entire,good=item
         g=image(c,i,m)
         det=read(dark,c,i)
-        mask=segment(g,*bg[c],det,xy[good])
+        mask=segment(g,*bg[c],det,xy[good],background_ok=stationary[c])
         border=np.concatenate((mask[0],mask[-1],mask[:,0],mask[:,-1]))
         touches=bool(np.any(border==255))
         complete=entire and not touches

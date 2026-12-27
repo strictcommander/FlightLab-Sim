@@ -193,6 +193,48 @@ def index(root, out, hold_camera=3):
     print("时钟中位间隔", [float(np.median(np.diff(c["ticks"]))) for c in streams])
 
 
+def background_support(images, bg):
+    """仅在多数预留采样时刻与同一背景亮度相容时允许背景排斥。"""
+    from statistics import NormalDist
+    from observations import _photometry, _Q
+
+    if (len(images) < 3 or bg.ndim != 2 or bg.dtype != np.uint8 or not bg.size
+            or any(g.shape != bg.shape or g.dtype != np.uint8 for g in images)):
+        raise ValueError("背景检验需要至少三个同尺寸的灰度时刻")
+    n = len(images)
+    # 各时刻先独立补偿整幅亮度。用全图差值的稳健尺度，不能用待判像素
+    # 自己随时间的散布作为噪声，否则运动越大，越容易被判为静止。
+    normal = NormalDist()
+    limit = normal.inv_cdf(1 - .01/(2*n))
+    hits = np.zeros_like(bg, dtype=np.int32)
+    scales = []
+    step = max(1, int(np.sqrt(bg.size / 65536)))
+    for g in images:
+        lut = _photometry(g, bg, _Q)
+        residual = cv2.LUT(bg, lut)
+        np.subtract(g, residual, out=residual)
+        sample = residual[::step, ::step]
+        scale = max(_Q, float(np.median(np.abs(sample))) / normal.inv_cdf(.75))
+        scales.append(scale)
+        np.abs(residual, out=residual)
+        hits += residual <= limit * scale
+    # 不能根据静止的统计相容性推断物理身份。遮挡物长期静止时仍不可区分。
+    support = hits > n//2
+    report = dict(samples=n, required=n//2+1, threshold=limit, noise=scales,
+                  supported=int(support.sum()), total=int(bg.size),
+                  counts=np.bincount(hits.ravel(), minlength=n+1).tolist())
+    return support, report
+
+
+def read_support(root, c, shape):
+    """读取同一背景分区的静止支持，不把缺失视为静止。"""
+    raw = cv2.imread(str(Path(root)/f"support{c}.png"), cv2.IMREAD_UNCHANGED)
+    if (raw is None or raw.shape != shape or raw.dtype != np.uint8
+            or np.any((raw != 0) & (raw != 255))):
+        raise ValueError("缺失或错误的静止背景支持图")
+    return raw
+
+
 def background(c,meta,out):
     seq = meta["background"]
     imgs = np.stack([image(c,i,meta) for i in seq])
@@ -206,7 +248,10 @@ def background(c,meta,out):
         mad = np.median(np.abs(q.astype(np.int16)-mid),axis=0)
         bg[start:start+64] = mid
         noise[start:start+64] = np.rint(1.4826*mad).astype(np.uint8)
-    for key,a in (("bg",bg),("sigma",noise)):
+    stable, report = background_support(imgs, bg)
+    write_json(out/f"support{c}.json", report)
+    print("背景一致像素", c, report["supported"], "/", report["total"], flush=True)
+    for key,a in (("bg",bg),("sigma",noise),("support",stable.astype(np.uint8)*255)):
         if not cv2.imwrite(str(out/f"{key}{c}.png"),a,[cv2.IMWRITE_PNG_COMPRESSION,1]):
             raise IOError("背景写入失败")
     print("静态背景",c,h,w,"时间噪声分位数",np.percentile(noise,[25,50,90,99]).tolist(),flush=True)
