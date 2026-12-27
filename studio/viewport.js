@@ -1,14 +1,15 @@
 import * as T from 'three'
 import {TrackballControls} from 'three/examples/jsm/controls/TrackballControls.js'
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js'
-import {Surface,audit} from './surface.js'
+import {audit} from './surface.js'
+import {fitTrajectory} from './framing.js'
 import {V,poseAt,fmt} from './project.js'
 import {CameraStrip,markGeometry,physicalMaterial} from './optics.js'
 
 const Z=new T.Vector3(0,0,1),colors=[0x2354ce,0x078278,0xb9651f,0x704ec3,0x448214,0xaf285f]
 const presets={
   iso:[[1.05,-1.48,1.2],[0,0,1]],top:[[0,0,1],[1,0,0]],bottom:[[0,0,-1],[1,0,0]],
-  side:[[0,-1,0],[0,0,1]],front:[[1,0,0],[0,0,1]],rig:[[1,-.15,.27],[0,0,1]]}
+  side:[[0,-1,0],[0,0,1]],front:[[1,0,0],[0,0,1]],rig:[[1,-.28,.23],[0,0,1]]}
 function lines(points,color,opacity=1,segments=false){
   const G=new T.BufferGeometry().setFromPoints(points)
   const M=new T.LineBasicMaterial({color,transparent:true,opacity,depthWrite:false})
@@ -147,7 +148,7 @@ export class Viewport{
     const w=Math.max(this.node.clientWidth,1),h=Math.max(this.node.clientHeight,1)
     this.cam.aspect=w/h;this.cam.updateProjectionMatrix()
     this.renderer.setSize(w,h,false);this.track.handleResize();this.invalidate(true)
-    if(this.fixedView&&this.project)this.preset(this.view)
+    if(this.fixedView&&this.project)this.preset(this.view,this.whole)
   }
   invalidate(film=false){this.dirty=true;if(film)this.filmDirty=true}
   install(surface,project){
@@ -223,6 +224,7 @@ export class Viewport{
           const k=s.trajectory[ki]
           obj.position.fromArray(k.p);obj.quaternion.fromArray(k.q)
         }
+        this.tools.setSize(kind==='eye'||kind==='target'?.65:.85)
         this.tools.setMode(kind==='rotate'?'rotate':'translate')
         this.tools.attach(obj)
       }
@@ -230,10 +232,10 @@ export class Viewport{
     this.floor.visible=this.options.grid;this.dots.visible=this.options.points&&s.markers.length>0
     this.refreshHandles()
   }
-  preset(key){
+  preset(key,whole=false){
     const {cam,track,surface}=this
     if(!surface)return
-    this.view=key
+    this.view=key;this.whole=whole
     const cfg=presets[key],rig=key==='rig'||(!cfg&&this.options.cameras)
     const dir=cfg?V(cfg[0]).normalize():cam.position.clone().sub(track.target).normalize()
     const up=cfg?V(cfg[1]):cam.up.clone()
@@ -244,29 +246,24 @@ export class Viewport{
     up.crossVectors(dir,right).normalize()
     const h=this.node.clientHeight
     const tan=Math.tan(cam.fov*Math.PI/360)
-    const fy=Math.min(.78,Math.max(.48,1-(rig?185:142)/h))
+    const fy=Math.min(.8,Math.max(rig?.41:.48,1-(rig?255:145)/h))
     const ty=tan*fy,tx=tan*cam.aspect*(rig?.78:.84)
     // 对每个真实顶点求水平、竖直四个半空间的支撑值，覆盖所有点且使其居中。
     let xp=-Infinity,xn=-Infinity,yp=-Infinity,yn=-Infinity,zMax=-Infinity
-    const include=p=>{
+    const wx=Math.hypot(1,1/tx),wy=Math.hypot(1,1/ty)
+    const include=(p,error=0)=>{
       const x=p.dot(right)/tx,y=p.dot(up)/ty,z=p.dot(dir)
-      xp=Math.max(xp,z+x);xn=Math.max(xn,z-x)
-      yp=Math.max(yp,z+y);yn=Math.max(yn,z-y);zMax=Math.max(zMax,z)
+      xp=Math.max(xp,z+x+wx*error);xn=Math.max(xn,z-x+wx*error)
+      yp=Math.max(yp,z+y+wy*error);yn=Math.max(yn,z-y+wy*error);zMax=Math.max(zMax,z+error)
     }
     const point=new T.Vector3(),{pos}=surface.mesh
     const addMesh=(q,a)=>{
       for(let i=0;i<pos.length;i+=3)include(point.fromArray(pos,i).applyQuaternion(q).add(a))
     }
-    addMesh(this.model.quaternion,this.model.position)
+    if(whole||this.options.path&&!cfg||rig)fitTrajectory(surface,this.project.scene.trajectory,include)
+    else addMesh(this.model.quaternion,this.model.position)
     if(rig){
       for(const c of this.project.scene.cameras){include(V(c.eye));include(V(c.target))}
-    }else if(this.options.path&&!cfg){
-      const bound=this.air.geometry.boundingSphere
-      for(const k of this.project.scene.trajectory){
-        const p=bound.center.clone().applyQuaternion(new T.Quaternion(...k.q)).add(V(k.p))
-        for(const a of [up,right])for(const s of [1,-1])include(point.copy(p).addScaledVector(a,bound.radius*s))
-        include(V(k.p))
-      }
     }
     const center=right.multiplyScalar((xp-xn)*tx/2).addScaledVector(up,(yp-yn)*ty/2).addScaledVector(dir,zMax-surface.span*.45)
     const d=Math.max((xp+xn)*.5,(yp+yn)*.5,zMax+surface.span*.04)-center.dot(dir)
@@ -282,7 +279,7 @@ export class Viewport{
     const {cam,model,track}=this
     const w=this.node.clientWidth,h=this.node.clientHeight
     const d=cam.position.distanceTo(track.target),pixel=2*d*Math.tan(cam.fov*Math.PI/360)/h
-    const step=nice(pixel*93)
+    const step=nice(pixel*122)
     const gridUnit=nice(pixel*52)
     this.floor.scale.setScalar(gridUnit*48)
     this.floor.position.set(Math.round(track.target.x/gridUnit)*gridUnit,Math.round(track.target.y/gridUnit)*gridUnit,

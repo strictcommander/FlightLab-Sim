@@ -1,4 +1,4 @@
-import {need,V,diskRadius,xyzEuler,angles,setSpeed,poseAt,tick,controlsCheck,bodyMesh} from './project.js'
+import {need,blankPlate,diskRadius,xyzEuler,angles,setSpeed,poseAt,tick,controlsCheck,bodyMesh} from './project.js'
 import {Surface} from './surface.js'
 
 // 只记录工程参数。三角网格按引用共享，换机型在用户确认后另开工程。
@@ -108,11 +108,12 @@ export function changeField(u,key,value){
       return
     }
   }
-  const dst={body:p.body,layout:p.layout,key:k,scene:s,image:s.imaging,camera:c}[kind]
+  if(kind==='plate'&&!p.plate)p.plate=blankPlate()
+  const dst={plate:p.plate,body:p.body,layout:p.layout,key:k,scene:s,image:s.imaging,camera:c}[kind]
   need(dst&&Object.hasOwn(dst,id),'没有找到该属性')
   if(key==='camera.id')need(!s.cameras.some((a,i)=>i!==ci&&a.id.toLowerCase()===value.toLowerCase()),'机位名称不可重复，且不区分大小写。')
   if(key==='layout.whiteFraction'||key==='layout.inner'||key==='image.ambient')value/=100
-  if(key==='body.width'||key.startsWith('body.origin.')||key==='camera.exposure'||key==='camera.offset'||key==='camera.clock_offset')value/=1000
+  if(key==='plate.square'||key==='body.width'||key.startsWith('body.origin.')||key==='camera.exposure'||key==='camera.offset'||key==='camera.clock_offset')value/=1000
   if(ix!==undefined)dst[id][+ix]=value
   else dst[id]=value
   if(kind==='key')u.time=k.t

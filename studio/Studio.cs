@@ -204,35 +204,52 @@ namespace FlightLab {
             int count=0;
             var errors=new StringBuilder();
             Send(new {type="begin",path=current,action=cmd});
-            using(var proc=new Process{StartInfo=info}){
-                renderer=proc;
-                if(!proc.Start())throw new InvalidOperationException("未能启动成像器。");
-                await Task.Run(async delegate {
-                    var errTask=proc.StandardError.ReadToEndAsync();
-                    var input=proc.StandardInput.BaseStream;
-                    try {await input.WriteAsync(bytes,0,bytes.Length);}
-                    catch(IOException ex){errors.AppendLine(ex.Message);}
-                    finally{input.Close();}
-                    string line;
-                    while((line=await proc.StandardOutput.ReadLineAsync())!=null){
-                        try {
-                            var msg=Json().Deserialize<Dictionary<string,object>>(line);
-                            string kind=TextOf(msg,"event");
-                            if(kind=="frame")SendFromWorker(new {type="progress",done=msg["done"],total=msg["total"],camera=msg["camera"],index=msg["index"]});
-                            if(kind=="image")image=TextOf(msg,"data");
-                            if(kind=="complete")count=Convert.ToInt32(msg["total"]);
-                        }catch(Exception ex){errors.AppendLine(ex.Message);}
+            bool plateReady=false;
+            object plateSummary=null;
+            for(int stage=0;stage<2;stage++){
+                if(stage==1){
+                    if(!plateReady)break;
+                    // 单独进程工作目录和输入只指向板图目录，不传工程或模型。
+                    string calibration=Path.Combine(current,"dataset","calibration");
+                    info.WorkingDirectory=calibration;
+                    info.Arguments="fit --input \""+calibration+"\"";
+                    bytes=new byte[0];
+                }
+                using(var proc=new Process{StartInfo=info}){
+                    renderer=proc;
+                    if(!proc.Start())throw new InvalidOperationException("未能启动成像器。");
+                    await Task.Run(async delegate {
+                        var errTask=proc.StandardError.ReadToEndAsync();
+                        var input=proc.StandardInput.BaseStream;
+                        try {await input.WriteAsync(bytes,0,bytes.Length);}
+                        catch(IOException ex){errors.AppendLine(ex.Message);}
+                        finally{input.Close();}
+                        string line;
+                        while((line=await proc.StandardOutput.ReadLineAsync())!=null){
+                            try {
+                                var msg=Json().Deserialize<Dictionary<string,object>>(line);
+                                string kind=TextOf(msg,"event");
+                                if(kind=="frame")SendFromWorker(new {type="progress",done=msg["done"],total=msg["total"],camera=msg["camera"],index=msg["index"]});
+                                if(kind=="plate")SendFromWorker(new {type="plate",stage=msg["stage"],camera=msg["camera"],done=msg["done"],total=msg["total"]});
+                                if(kind=="plate_ready")plateReady=true;
+                                if(kind=="calibrated")plateSummary=new {total=msg["total"],fitted=msg["fitted"],checkedCount=msg["checked"]};
+                                if(kind=="image")image=TextOf(msg,"data");
+                                if(kind=="complete")count=Convert.ToInt32(msg["total"]);
+                            }catch(Exception ex){errors.AppendLine(ex.Message);}
+                        }
+                        proc.WaitForExit();string err=await errTask;
+                        if(proc.ExitCode!=0)errors.AppendLine(err);
+                    });
+                    renderer=null;
+                    if(stopping){Send(new {type="stopped",path=current});return;}
+                    if(proc.ExitCode!=0||errors.Length>0){
+                        string message=errors.ToString().Trim();
+                        if(message.Length>1100)message=message.Substring(message.Length-1100);
+                        throw new IOException("成像未完成，退出码 "+proc.ExitCode+"。\n"+message);
                     }
-                    proc.WaitForExit();string err=await errTask;
-                    if(proc.ExitCode!=0)errors.AppendLine(err);
-                });
-                if(stopping){Send(new {type="stopped",path=current});return;}
-                if(proc.ExitCode!=0||errors.Length>0){
-                    string message=errors.ToString().Trim();
-                    if(message.Length>1100)message=message.Substring(message.Length-1100);
-                    throw new IOException("成像未完成，退出码 "+proc.ExitCode+"。\n"+message);
                 }
             }
+            if(plateReady&&plateSummary==null)throw new IOException("独立标定没有返回检测报告。");
             if(preview){
                 if(String.IsNullOrEmpty(image))throw new IOException("未收到预览图片。");
                 Send(new {type="previewed",data=image,ms=clock.ElapsedMilliseconds});return;
@@ -247,7 +264,7 @@ namespace FlightLab {
                     throw new IOException("清单与实际帧数不符。");
             }
             last=current;
-            Send(new {type="finished",path=current,frames=count,action=cmd,ms=clock.ElapsedMilliseconds});
+            Send(new {type="finished",path=current,frames=count,action=cmd,ms=clock.ElapsedMilliseconds,plate=plateSummary});
         }
         [DllImport("user32.dll")]
         static extern bool SetProcessDpiAwarenessContext(IntPtr dpi);

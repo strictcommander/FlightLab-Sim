@@ -1,4 +1,4 @@
-import {fmt,diskRadius,angles,segmentSpeed,exposureIssues,tick,V} from './project.js'
+import {blankPlate,fmt,diskRadius,angles,segmentSpeed,exposureIssues,tick,V} from './project.js'
 import {escape as esc,num,input,two,triple,check,select,section,info,pair,row,button as btn,state,icon,axes,formatBytes,estimates,cameraTag,order,cameraColors} from './widgets.js'
 
 export const tools={
@@ -113,13 +113,18 @@ function camera({p,ci,mode,frame}){
     btn('precision',cameraTag(ci)+' 精确预览','focus','primary fill')]
 }
 function image({p}){
-  const s=p.scene,x=s.imaging,w=exposureIssues(s)
+  const s=p.scene,x=s.imaging,w=exposureIssues(s),board=p.plate??blankPlate()
   return [section('采集设置',
     two(num('scene.frames','每机帧数',s.frames,'帧',1),num('scene.fps','全局帧率',s.fps,'fps'))+
     pair('全局首末帧间隔',fmt((s.frames-1)/s.fps,6)+' s')+
     two(select('scene.format','原图格式',s.format,{png:'PNG',bmp:'BMP'}),num('scene.seed','噪声种子',s.seed,'',1))+
     (w.length?info(w[0],'warn')+btn('tab:motion','查看轨迹','motion','text'):'')+
     btn('commonSize','统一设置相机分辨率','camera','line fill'))+
+    section('独立标定板',check('plate.enabled','另拍标定板并估计相机',board.enabled)+
+      (board.enabled?num('plate.square','棋盘单格边长',board.square*1000,'mm')+
+        sub('台架中心 · 世界坐标 m')+triple('plate.center',board.center)+
+        hint('独立均匀照明。每台相机拍 14 个拟合板位和 5 个检查板位。板位未覆盖或识别不足时会注明原因。'):
+        hint('关闭时只输出飞行原图和隔离的真值。标定目录保留为空。')))+
     section('光照与灰度',
       two(num('image.body','机体灰度',x.body),num('image.background','背景灰度',x.background))+
       num('image.ambient','环境光占比',x.ambient*100,'%')+sub('指向光源的世界向量')+triple('image.light',x.light))+
@@ -130,7 +135,7 @@ function image({p}){
 }
 export function jobStatus(job){
   const {action,done,total,phase,detail,path,ms}=job
-  const name={render:'生成原图',preview:'精确预览',prepare:'导出场景'}[action]
+  const name=phase==='running'&&job.stage?job.stage:{render:'生成原图',preview:'精确预览',prepare:'导出场景'}[action]
   if(!name)return hint('本次打开软件后还没有成像记录。')
   const ok=phase==='finished',run=phase==='running',problem=phase==='failed'||phase==='stopped'
   return `<div class="status ${problem?'bad':''}"><div class="row"><b>${name}</b><div class="push"></div>${run&&total?order(done)+' / '+order(total):run?'处理中':ok?'完成 · '+fmt(ms/1000,2)+' s':problem?'未完成':''}</div>${run?`<progress ${total?'max="'+total+'" value="'+done+'"':''}></progress>`:''}${detail?hint(detail):''}${path?'<div class="path">'+esc(path)+'</div>':''}${run?btn('cancel','停止本次成像','stop','line danger'):''}</div>`
@@ -138,7 +143,7 @@ export function jobStatus(job){
 export function stats(p){
   const s=p.scene,a=estimates(s)
   return pair('相机',s.cameras.length+' 台')+pair('实际输出',order(a.images)+' 张 '+s.format.toUpperCase())+
-    pair('单通道像素总量',formatBytes(a.space))+hint('未计文件头、压缩和真值表。每次生成都会新建独立文件夹。')
+    pair('飞行像素总量',formatBytes(a.space))+pair('另拍标定板',p.plate?.enabled?19*s.cameras.length+' 张':'未开启')+hint('未计文件头、压缩和真值表。每次生成都会新建独立文件夹。')
 }
 export function folder(path){
   return `<div class="path" id="targetPath">${esc(path||'正在读取默认目录')}</div>`+btn('choose','选择保存位置','folder','line fill')
@@ -146,7 +151,7 @@ export function folder(path){
 export function links(job){
   if(job.phase!=='finished'||job.action==='preview')return ''
   return row(btn('show:root','打开目录','folder','line grow'),btn('show:input','场景','scene','line'))+
-    (job.action==='render'?row(btn('show:raw','原图','photo','line grow'),btn('show:calibration','标定','camera','line grow'),btn('show:truth','真值','list','line grow')):'')
+    (job.action==='render'?row(btn('show:raw','原图','photo','line grow'),job.plate?btn('show:calibration','标定','camera','line grow'):'',btn('show:truth','真值','list','line grow')):'')
 }
 function output({p,job,folder:target,lastJob}){
   const s=p.scene,w=exposureIssues(s)
@@ -154,7 +159,7 @@ function output({p,job,folder:target,lastJob}){
   return [section('本次采集',stats(p)+(w.length?info(w[0],'warn'):'')+btn('prepare','仅导出场景与网格','scene','line fill',disable(job.phase==='running')))+
     section('保存位置',folder(target))+
     section('任务进度','<div id="outputProgress">'+jobStatus(job)+links(job)+'</div>')+previous+
-    section('数据隔离',hint('raw 只含原图与采集清单。calibration 包含标定输入。input 含完整场景，truth 含答案，请与待测算法隔离。')),
+    section('数据隔离',hint('raw 只含原图与采集清单。另拍标定板时，calibration 保存板图、估计参数和独立检查。input 含完整场景，truth 含答案，请与待测算法隔离。')),
     btn('export','生成数据','render','primary fill',disable(job.phase==='running'))]
 }
 export const inspect=ui=>({model,marks,motion,camera,image,output})[ui.tab](ui)

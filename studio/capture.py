@@ -43,17 +43,23 @@ def read_capture(path):
     faces = np.frombuffer(data, "<i4", 3*nf, offset+16+24*nv).reshape(-1, 3)
     require(np.isfinite(vertices).all() and faces.min() >= 0 and faces.max() < nv,
             "模型包含无效坐标或越界面片")
-    return scene, vertices, faces
+    return scene, vertices, faces, document.get('plate')
 
 
 def materialize(path, dest):
-    scene, vertices, faces = read_capture(path)
+    scene, vertices, faces, plate = read_capture(path)
     text = json.dumps(scene, ensure_ascii=False, indent=2, allow_nan=False)
     dest.mkdir(exist_ok=False)
     with (dest/"model.npz").open("xb") as file:
         np.savez(file, vertices=vertices, faces=faces)
     with (dest/"scene.json").open("x", encoding="utf-8") as file:
         file.write(text+"\n")
+    if plate is not None:
+        require(set(plate) == {"square","center"} and 0 < plate["square"] < math.inf
+                and len(plate["center"]) == 3 and all(math.isfinite(v) for v in plate["center"]),
+                "标定板尺寸或摆位无效")
+        with (dest/"plate.json").open("x", encoding="utf-8") as file:
+            json.dump(plate,file,ensure_ascii=False,allow_nan=False)
     return dest/"scene.json"
 
 
@@ -62,13 +68,19 @@ def main():
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=("prepare", "render", "preview"))
+    parser.add_argument("task", choices=("prepare", "render", "preview", "fit"))
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--inline", action="store_true")
     parser.add_argument("--camera", type=str)
     parser.add_argument("--time", type=float)
     opts = parser.parse_args()
+    if opts.task == "fit":
+        require(opts.input.is_dir() and opts.out is None and not opts.inline,
+                "标定只接受独立拍板目录")
+        from calibrate import main as fit
+        fit(opts.input)
+        return
     require((opts.inline and opts.task == "preview" and opts.out is None) or
             (not opts.inline and opts.out is not None), "仅预览允许通过内存返回图片")
     if opts.task == "preview":
@@ -102,6 +114,17 @@ def render_once(opts, dest):
     render(argv)
     if opts.task == "preview":
         return dest/"preview.png"
+    plan = scene.parent/"plate.json"
+    if plan.is_file():
+        import cv2
+        from plates import acquire
+        from forward import load_scene
+        cv2.setNumThreads(1)
+        def notify(stage, camera, done, total):
+            print(json.dumps(dict(event="plate",stage=stage,camera=camera,done=done,total=total)),flush=True)
+        acquire(load_scene(scene),dest/"dataset"/"calibration",
+                json.loads(plan.read_text(encoding="utf-8")),notify)
+        print(json.dumps(dict(event="plate_ready")),flush=True)
 
 
 if __name__ == "__main__":

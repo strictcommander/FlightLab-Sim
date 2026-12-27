@@ -38,6 +38,7 @@ export function defaultCamera(id,a=35,z=1.4,distance=2.4){
     eye:[fmt(distance*Math.cos(a*deg),6),fmt(distance*Math.sin(a*deg),6),z],
     target:[0,0,0],up:[0,0,1],offset:0,exposure:0,clock_offset:0,clock_ppm:0,drop:[]}
 }
+export const blankPlate=()=>({enabled:false,square:.15,center:[0,0,0]})
 export function blankProject(name='新建实验'){
   return {schema:'flightlab.studio/1',name,source:{name:'',credit:''},
     body:{nose:'+X',up:'+Z',width:1.2,origin:[0,0,0],trim:[0,0,0]},
@@ -95,6 +96,7 @@ export function validCameraName(name){
 export function controlsCheck(p,m){
   need(p?.schema==='flightlab.studio/1'&&typeof p.name==='string'&&p.name.trim()&&p.layout&&p.source,'工程头或版本无效')
   checkLayout(p.layout)
+  if(p.plate!==undefined)need(typeof p.plate?.enabled==='boolean'&&Number.isFinite(p.plate.square)&&p.plate.square>0&&vec(p.plate.center),'标定板格长或台架中心无效')
   need(typeof p.source.name==='string'&&typeof p.source.credit==='string','模型来源字段无效')
   const s=p.scene
   need(s?.schema==='flightlab.forward/1'&&s.mesh==='model.npz','场景版本不兼容')
@@ -139,7 +141,8 @@ function bytesHeader(out,offset,name,a,b){
 }
 export function pack(p,m,capture=false){
   controlsCheck(p,m)
-  const meta=encoder.encode(JSON.stringify(capture?{schema:'flightlab.capture/1',scene:p.scene}:p))
+  const plan=p.plate?.enabled?{square:p.plate.square,center:p.plate.center}:undefined
+  const meta=encoder.encode(JSON.stringify(capture?{schema:'flightlab.capture/1',scene:p.scene,plate:plan}:p))
   const off=16+Math.ceil(meta.byteLength/8)*8
   const bytes=new Uint8Array(off+16+m.pos.byteLength+m.idx.byteLength)
   bytesHeader(bytes,0,'FLS1',meta.byteLength,off)

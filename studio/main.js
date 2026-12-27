@@ -24,11 +24,11 @@ function refresh(top=false){
   header();u.timeline.paint();u.panels.cameras();side(top)
 }
 function change(fn){u.timeline.stop();u.h.change(fn)}
-function preset(key){
+function preset(key,whole=false){
   const v=u.v
   v.options.cameras=key==='rig'||key==='fit'&&v.options.cameras
   if(!v.options.cameras&&u.tab==='camera')u.mode=null
-  v.preset(key);u.panels.mode()
+  v.preset(key,whole);u.panels.mode()
 }
 function tab(key,reset=false){
   need(Object.hasOwn(tools,key),'未知面板')
@@ -163,6 +163,7 @@ async function run(action){
     case 'save':return u.desktop.save()
     case 'undo':case 'redo':u.timeline.stop();u.h.travel(id);break
     case 'fit':preset('fit');break
+    case 'allFrames':preset('fit',true);break
     case 'grid':case 'ids':case 'points':
       u.v.options[id]=!u.v.options[id];if(id==='ids'&&u.v.options.ids)u.v.options.points=true
       u.panels.mode();break
@@ -330,6 +331,7 @@ async function startup(){
     move:guarded((i,t)=>change(()=>{keys()[i].t=t;u.time=t})),
     play:active=>{
       if(active&&u.tab==='motion')u.mode=null
+      if(active&&u.v.fixedView&&!u.v.whole&&!u.v.options.cameras)u.v.preset('fit',true)
       side()
     }
   })

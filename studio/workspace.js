@@ -60,7 +60,7 @@ export class Workspace{
     need(up[1]!==nose[1]&&width>0,'请使用不同的轴向并填写正的横向总宽。')
     need(Number.isInteger(t)&&(t===0||t>=4),'目标面数须填 0 或不小于 4 的整数。')
     const p=blankProject(name.replace(/\.[^.]+$/,'')+' 实验')
-    if(read('Keep'))p.scene=structuredClone(this.ui.p.scene)
+    if(read('Keep')){p.scene=structuredClone(this.ui.p.scene);if(this.ui.p.plate)p.plate=structuredClone(this.ui.p.plate)}
     p.scene.markers=[]
     Object.assign(p.body,{nose,up,width})
     await work('正在整理三角网格',async()=>{

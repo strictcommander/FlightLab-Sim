@@ -49,7 +49,7 @@ export class Desktop{
     const intro=render?stats(u.p):pair('导出内容','scene.json 和 model.npz')+info('场景含点位和运动轨迹，只能在生成端和独立评估端使用。')
     const count=u.v.report.open.size
     const warning=count?info(count+' 个标记接触网格开放边，可能无法成整圆。继续会保留现有几何和标记，只在实际连通的网格面上着色。','warn'):''
-    const body=intro+warning+'<h3>保存位置</h3>'+folder(u.folder)+(render?info('原图、标定与真值会分开保存。请只把实验允许的输入交给待测算法。'):'')
+    const body=intro+warning+(render&&u.p.plate?.enabled?info('将另拍编码板。用整板留出法检查相机估计，检查结果保存在 calibration 目录。'):'')+'<h3>保存位置</h3>'+folder(u.folder)+(render?info('原图、标定与真值会分开保存。请只把实验允许的输入交给待测算法。'):'')
     confirm(render?'生成采集数据':'导出米制场景',body,'start:'+action,count?(render?'保留原布局生成':'保留原布局导出'):(render?'开始生成':'导出'))
   }
   start(action){
@@ -87,6 +87,10 @@ export class Desktop{
         this.history.markSaved(x.rev);this.events.header()
         say('已保存到 '+x.path);return
       case 'begin':job.path=x.path;this.status();return
+      case 'plate':
+        job.stage={board:'拍摄标定板',fit:'估计相机参数',check:'检查留出板位'}[x.stage]
+        Object.assign(job,{done:x.done,total:x.total,detail:x.camera+'　'+job.stage+'　'+Math.floor(100*x.done/x.total)+'%'})
+        this.status();return
       case 'progress':
         Object.assign(job,{done:x.done,total:x.total,detail:x.camera+'　帧号 '+x.index+'　'+Math.floor(100*x.done/x.total)+'%'})
         this.status();return
@@ -104,6 +108,11 @@ export class Desktop{
       case 'finished':
         Object.assign(job,{phase:'finished',ms:x.ms,path:x.path,done:x.frames,
           detail:x.action==='render'?'已写入 '+order(x.frames)+' 张原图及对应清单':'米制网格和场景已保存'})
+        if(x.plate){
+          job.plate=x.plate
+          job.detail+='。独立标定 '+x.plate.fitted+' / '+x.plate.total+' 台有解，'+x.plate.checkedCount+' 台有留出检查。'
+          if(x.plate.checkedCount<x.plate.total)job.detail+='有机位未通过完整流程，详见 validation.json。'
+        }
         u.lastJob=job;break
       default:throw Error('桌面端返回未知消息')
     }
