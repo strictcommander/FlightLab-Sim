@@ -50,9 +50,9 @@ def algorithm(stage, hold_camera=3):
         model = resolved / "map.npz"
         fixed = model
         if phase == "train":
-            update = block("localize", ["background_rig.py", bg, model, rig], 3, 6200)
-            frozen = block("freeze", ["freeze.py", model, update], 1, 1050)
+            frozen = block("freeze", ["freeze.py", model], 1, 1050)
             fixed = frozen / "model.npz"
+        block("background_check", ["background_check.py", fixed, rig], 1, 1200)
         masks = block("masks", ["fusion.py", "masks", model, spots, bg, 36], 6, 4850)
         material = block("material", ["fusion.py", "motion", model, masks], 3, 3100)
         evidence = block("photometric", ["photometric.py", material, model], 1, 3300)

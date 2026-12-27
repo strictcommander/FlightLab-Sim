@@ -93,6 +93,9 @@ def connect(rig_root,links,dark,first,*others):
         rig,x,poses,rows,ref,base=A
         if set(np.unique(rows[:,1]))-set(cams) or set(poses)-set(times):
             raise ValueError('子图含有隔离外的观测')
+        # 接入其余动态机位前，先把双机子图和同次拍摄的全部静态约束放入同一尺度。
+        static=static_load(rig_root,len(rig['R']))
+        rig,x,poses=optimize(rig,x,poses,rows,obs,ref,base,True,1.5,20,static=static)
         save(out/'joint.npz',rig,x,poses,rows,obs,ref,base)
         print('三机建图初值',len(poses),len(x),len(rows))
         return

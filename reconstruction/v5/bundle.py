@@ -153,12 +153,16 @@ def refine(state,data,reference,*,anchor=None,intrinsics=False,scale=1.5,steps=2
         raise ValueError('运动姿态支持不足')
     pose=np.ones((len(pos),6),bool)
     pose[reference]=False
+    # 相机可由背景、运动物体或二者的联合观测约束。留出机只出现在静态雅可比中。
+    ids=np.unique(ci)
+    if static is not None:
+        ids=np.union1d(ids,list(static._mapping(rig).values()))
     cam=np.zeros((len(rig['R']),9),bool)
     if anchor is not None:
-        cam[np.unique(ci),:6]=True
+        cam[ids,:6]=True
         cam[anchor[0],:6]=False
     if intrinsics:
-        cam[np.unique(ci),6:8]=True
+        cam[ids,6:8]=True
     idx=np.flatnonzero(np.r_[pose.ravel(),cam.ravel()])
     mu=1e-3
     value=loss(state,data,scale)

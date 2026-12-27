@@ -224,7 +224,7 @@ def extend(path,link,dark,out,phase,iters=4,free=True,background=None):
     static=None
     if background is not None:
         import static_constraints
-        static=static_constraints.load(background,cams)
+        static=static_constraints.load(background,len(r['R']))
     obs=observations(dark,cams,times)
     for step in range(iters):
         used,seen=label_map(q,mapping)
@@ -233,6 +233,9 @@ def extend(path,link,dark,out,phase,iters=4,free=True,background=None):
         new,rows=localize(labels,chains,obs,r,x,p,8.)
         print('轮次',step,'时刻',len(p),'+',len(new),'观测增量',len(extra),len(newobs),len(rows),'歧义',conflict)
         if len(extra)+len(newobs)+len(rows)==0:
+            # 前一阶段可能已加入观测，本轮即使没有新点也要把相机与背景共同收敛。
+            if step==0 and static is not None:
+                r,x,p=optimize(r,x,p,q,obs,ref,anchor,free,1.5,12,static=static)
             break
         p.update(new)
         q=np.vstack((q,np.array(extra+newobs+rows,int)))
