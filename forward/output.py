@@ -62,6 +62,21 @@ def render_dataset(scene, out, progress=None):
                     capture="global_shutter",clock="ns",image_axes="right_down",
                     calibration="本采集的相机真值不作标定输入。独立场地标定须另行求解。")
     json_file(truth/"cameras.json",{name:c.geometry() for name,c in scene.cameras.items()})
+    if scene.light.lamp is not None:
+        light = scene.light
+        json_file(truth/"lighting.json",dict(lamp=light.lamp.fields,axis_world=light.light.tolist(),
+                  position_world=(light.lamp.target+light.light*light.lamp.distance).tolist(),
+                  illumination="固定圆形面光源、逆平方衰减、余弦发光、直射遮挡、GGX 高光和均匀环境光",
+                  noise_gray=light.noise,shot_sigma_gray128=light.shot_noise,blur_px=light.blur,
+                  falloff=light.falloff,backdrop=light.backdrop))
+    disturbance = scene.track.disturbance
+    motion = disturbance is not None and disturbance.active
+    if disturbance is not None:
+        json_file(truth/"disturbance.json",dict(config=disturbance.spec,
+                  instant="曝光中点，风速单位 m/s，平移单位 m，旋转向量单位 rad",
+                  position="p = base_p + drift + shift，均为世界系",
+                  rotation="R = exp(tilt) R_base exp(vibration)，倾转在世界系，微振在机体系",
+                  definition="连续带限随机输入及等效二阶响应，强度为长时三轴合成均方根"))
     json_file(truth/"convention.json",dict(schema=SCHEMA,seed=scene.seed,unit="m",
               time="s",world="right_handed_Z_up",body="X_forward_Y_left_Z_up",
               quaternion="xyzw",camera="opencv_right_down_forward",pose="Xworld=R(q)Xbody+p",
@@ -74,6 +89,11 @@ def render_dataset(scene, out, progress=None):
         markers = writer(stack,truth/"markers.csv","id style face b0 b1 b2 x y z radius outer_radius")
         markers.writerows(scene.markers)
         poses = writer(stack,truth/"poses.csv","camera index recorded_ns open_s time_s close_s px py pz qx qy qz qw")
+        if motion:
+            offsets = writer(stack,truth/"disturbances.csv",
+                         "camera index time_s base_px base_py base_pz base_qx base_qy base_qz base_qw "
+                         "wind_x wind_y wind_z drift_x drift_y drift_z tilt_x tilt_y tilt_z "
+                         "vibration_x vibration_y vibration_z shift_x shift_y shift_z")
         labels = writer(stack,truth/"observations.csv",
                         "camera index id world_x world_y world_z u v depth front in_frame occluded visible area_px centroid_u centroid_v")
         for cam in scene.cameras.values():
@@ -96,6 +116,10 @@ def render_dataset(scene, out, progress=None):
                     index.writerow([i,ns,name])
                     prior = ns
                     poses.writerow(pose)
+                    if motion:
+                        mid = t + cam.exposure/2
+                        p, q = scene.track.nominal(mid)
+                        offsets.writerow([cam.name,i,mid,*p,*q,*disturbance.record(mid)])
                     labels.writerows(points)
                     done += 1
                     kept += 1

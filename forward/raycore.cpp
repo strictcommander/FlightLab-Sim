@@ -197,7 +197,9 @@ struct Engine {
         }
     }
 
-    Result cast(V o,V d,double limit) const {
+    // 阴影射线只需判断灯与交点间有无阻挡，排除发射面本身而不排除其相邻面。
+    template<bool shadow=false>
+    Result cast(V o,V d,double limit,int ignore=-1) const {
         Result h{limit,-1};
         V inv{1/d[0],1/d[1],1/d[2]};
         int stack[64],count=0;
@@ -213,6 +215,7 @@ struct Engine {
             }
             for(int k=q.lo;k<q.hi;k++){
                 int id=order[k];
+                if constexpr(shadow)if(id==ignore)continue;
                 const Face &f=faces[id];
                 V a=vertices[f.index[0]];
                 V e=vertices[f.index[1]]-a,g=vertices[f.index[2]]-a;
@@ -225,12 +228,47 @@ struct Engine {
                 double v=dot(d,b)/det;
                 if(v < -16*eps || u+v>1+16*eps)continue;
                 double t=dot(g,b)/det;
+                if constexpr(shadow)if(t>0 && t<limit)return {t,id};
                 if(t>0 && (t<h.t || (t==h.t && id<h.id))) h={t,id};
             }
         }
         return h;
     }
 };
+
+// 漫反射与 GGX 介质表面高光。灯的强度以照向点正对灯光时的漫反射亮度为基准。
+// 只对直射光追踪遮挡。环境项汇总室内漫射，不作多次间接光追踪。
+double illuminated(const Engine &m,const double *p,const std::array<V,4>& lamps,
+                   int id,V point,V n,V view,double color,double bias) {
+    const int count=int(p[7]);
+    const double ambient=p[3],strength=(1-ambient)*p[19];
+    if(strength==0)return color*ambient;
+    const double nv=std::clamp(dot(n,view),0.,1.);
+    const double a2=p[18];
+    const double gv=2/(nv+std::sqrt(a2+(1-a2)*nv*nv));
+    const V start=point+n*bias;
+    double sum=0.;
+    for(int k=0;k<count;k++) {
+        V to=lamps[k]-point;
+        const double r2=sq(to);
+        if(!(r2>0 && std::isfinite(r2)))throw std::runtime_error("灯光位置与表面重合或无效");
+        V L=to*(1/std::sqrt(r2));
+        const double nl=dot(n,L), emit=dot(vec(p),L);
+        if(nl<=0 || emit<=0)continue;
+        if(m.cast<true>(start,lamps[k]-start,1.,id).id>=0)continue;
+        V half=L+view;
+        half=half*(1/std::sqrt(sq(half)));
+        const double nh=std::clamp(dot(n,half),0.,1.);
+        const double gl=2*nl/(nl+std::sqrt(a2+(1-a2)*nl*nl));
+        const double z=1-std::clamp(dot(view,half),0.,1.);
+        const double F=.04+.96*z*z*z*z*z;
+        const double s=nh*nh*(a2-1)+1;
+        const double specular=.25*F*gv*gl*a2/(s*s);
+        const double diffuse=(1-F)*color*nl;
+        sum+=(diffuse+255*specular)*emit*(p[17]/r2);
+    }
+    return color*ambient+strength*sum/count;
+}
 
 // 从畸变后的像素中心恢复针孔光线，牛顿迭代采用 Brown 模型的解析导数。
 void invert(double &x,double &y,const double *k) {
@@ -258,6 +296,10 @@ void render(const Engine &m,const double *tr,const double *k,const double *photo
             const int32_t *area,float *image,const uint8_t *back,double *stat) {
     const V o=vec(tr),right=vec(tr+3),down=vec(tr+6),forward=vec(tr+9);
     const V sun=vec(photo);
+    if(photo[7]!=0 && photo[7]!=1 && photo[7]!=4)throw std::runtime_error("灯面采样数无效");
+    const V center=vec(photo+8),la=vec(photo+11),lb=vec(photo+14);
+    const std::array<V,4> lamps{center+la,center-la,center+lb,center-lb};
+    const double originScale=std::sqrt(sq(o));
     int w=area[0],h=area[1],ss=area[6];
     if(ss<1 || ss>8 || area[2]<0 || area[3]<0 || area[4]>w || area[5]>h)
         throw std::runtime_error("传感器或采样边界无效");
@@ -276,10 +318,9 @@ void render(const Engine &m,const double *tr,const double *k,const double *photo
             const Face &face=m.faces[hit.id];
             V n=face.normal;
             if(dot(n,d)>0)n=n*(-1);
-            double light=photo[3]+(1-photo[3])*std::clamp(dot(n,sun),0.,1.);
             double color=photo[4];
+            V location=o+d*hit.t;
             if(!face.paint.empty()){
-                V location=o+d*hit.t;
                 for(int p:face.paint){
                     const Mark &ink=m.marks[p];
                     double r2=sq(location-ink.point);
@@ -291,14 +332,22 @@ void render(const Engine &m,const double *tr,const double *k,const double *photo
                     break;
                 }
             }
-            sum+=light*color-bg;
+            if(photo[7]>0){
+                const double dist=std::sqrt(sq(d));
+                // 相对几何尺度的浮点舍入余量，仅用于二次射线起点。
+                const double bias=128*eps*(originScale+std::sqrt(sq(location))+dist*hit.t);
+                sum+=illuminated(m,photo,lamps,hit.id,location,n,d*(-1/dist),color,bias)-bg;
+            }else{
+                double light=photo[3]+(1-photo[3])*std::clamp(dot(n,sun),0.,1.);
+                sum+=light*color-bg;
+            }
         }
         image[pos]+=float(sum*weight);
     }
 }
 }
 
-API int fl_version(){return 1;}
+API int fl_version(){return 2;}
 API const char *fl_message(){return message.c_str();}
 API Engine *fl_create(const double *v,int nv,const int32_t *f,int nf,
                       const int32_t *a,const double *m,int nm){

@@ -64,6 +64,7 @@ def sample(board, rays, transform, factor):
 def acquire(scene, directory, options, notify):
     """这是一组另拍的静态标定照片，使用独立照明、固定台架和原有镜头。"""
     from forward.output import write_image
+    from forward.sensor import readout
     square = float(options["square"])
     center = np.asarray(options["center"], np.float64)
     if square <= 0 or not math.isfinite(square) or center.shape != (3,) or not np.isfinite(center).all():
@@ -95,15 +96,8 @@ def acquire(scene, directory, options, notify):
             for frame, (side, transform) in zip(frames, mappings):
                 frame[i:j] = sample(pattern[side], rays, transform, factor)
         for i,(board,frame) in enumerate(zip(records,frames)):
-            if scene.light.blur or scene.light.noise:
-                fp = frame.astype(np.float32)
-                if scene.light.blur:
-                    cv2.GaussianBlur(fp, (0,0), scene.light.blur, dst=fp, borderType=cv2.BORDER_REFLECT_101)
-                if scene.light.noise:
-                    key = [scene.seed,0x504C4154,i,*name.encode("ascii")]
-                    rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(key)))
-                    fp += scene.light.noise*rng.standard_normal(fp.shape,dtype=np.float32)
-                frame = np.rint(np.clip(fp,0,255)).astype(np.uint8)
+            key = [scene.seed,0x504C4154,i,*name.encode("ascii")]
+            frame = readout(frame.astype(np.float32),scene.light,scene.shading.get(name),key)
             write_image(dest/(board["label"]+".png"),frame)
             done += 1
             notify("board",name,done,total)

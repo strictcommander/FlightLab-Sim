@@ -18,7 +18,7 @@ def library():
     addr, number = ct.c_void_p, ct.c_int
     dll.fl_version.argtypes = []
     dll.fl_version.restype = number
-    if dll.fl_version() != 1:
+    if dll.fl_version() != 2:
         raise RuntimeError("成像库接口版本不同")
     dll.fl_message.argtypes = []
     dll.fl_message.restype = ct.c_char_p
@@ -83,7 +83,23 @@ class Geometry:
         origin = (camera.eye-p) @ rotation
         axes = camera.R @ rotation
         tr = np.r_[origin,axes.ravel()]
-        photo = np.r_[imaging.light@rotation,imaging.ambient,imaging.body,weight,imaging.background]
+        photo = np.zeros(20)
+        photo[:3] = imaging.light@rotation
+        photo[3:7] = imaging.ambient,imaging.body,weight,imaging.background
+        lamp = imaging.lamp
+        if lamp and lamp.enabled:
+            # 圆灯固定在世界系。四个等权位置匹配灯面一阶和二阶面积矩。
+            n = imaging.light
+            u = np.cross(n,np.eye(3)[np.argmin(np.abs(n))])
+            u /= np.linalg.norm(u)
+            v = np.cross(n,u)
+            photo[7] = 4 if lamp.radius else 1
+            photo[8:11] = (lamp.target+n*lamp.distance-p)@rotation
+            photo[11:14] = (u*(lamp.radius/math.sqrt(2)))@rotation
+            photo[14:17] = (v*(lamp.radius/math.sqrt(2)))@rotation
+            photo[17:] = lamp.distance**2,lamp.roughness**4,lamp.strength
+            if not np.isfinite(photo).all():
+                raise ValueError("灯光变换超出数值范围")
         w,h = camera.width,camera.height
         area = np.array([w,h,*roi(self.box,origin,axes,camera),imaging.supersample],np.int32)
         bg = camera.background
@@ -93,7 +109,7 @@ class Geometry:
                 raise RuntimeError("网格已经释放")
             if not image.flags.writeable or not stats.flags.writeable:
                 raise ValueError("成像目标只读")
-            code = self.dll.fl_frame(self.handle,buffer(tr,(12,)),buffer(camera.lens,(9,)),buffer(photo,(7,)),
+            code = self.dll.fl_frame(self.handle,buffer(tr,(12,)),buffer(camera.lens,(9,)),buffer(photo,(20,)),
                                      buffer(area,(7,),np.int32),buffer(image,(h,w),np.float32),background,
                                      buffer(stats,(self.count,3)))
             if code:

@@ -1,7 +1,7 @@
 """曝光积分、传感器采样与可见性真值。"""
 import struct
 
-import cv2
+from .sensor import readout
 import numpy as np
 
 from .model import rotation, scalar
@@ -23,17 +23,10 @@ def expose(scene, camera_id, t):
     for j in range(count):
         p,q = scene.track.at(t+cam.exposure*((j+.5)/count))
         scene.geometry.trace(view,stats,cam,params,p,rotation(q),1./count)
-    if params.blur > 0:
-        cv2.GaussianBlur(view,(0,0),params.blur,dst=view,borderType=cv2.BORDER_REFLECT_101)
-    if params.noise > 0:
-        # 随机流只取决于场景、机位与时刻，预览、全片输出和丢帧不会改变别的画面。
-        ticks = struct.unpack("<II",struct.pack("<d",t))
-        key = [scene.seed,*ticks,*cam.name.encode("ascii")]
-        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(key)))
-        view += params.noise*rng.standard_normal(view.shape,dtype=np.float32)
-    np.clip(view,0.,255.,out=view)
-    np.rint(view,out=view)
-    return view.astype(np.uint8),stats
+    # 随机流只取决于场景、机位和曝光开启时刻，预览与整组采集完全一致。
+    ticks = struct.unpack("<II",struct.pack("<d",t))
+    key = [scene.seed,*ticks,*cam.name.encode("ascii")]
+    return readout(view,params,scene.shading.get(camera_id),key),stats
 
 
 def render_frame(scene, camera_id, t):

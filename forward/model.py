@@ -11,6 +11,8 @@ import re
 import cv2
 import numpy as np
 
+from .disturbance import Disturbance
+
 
 SCHEMA = "flightlab.forward/1"
 
@@ -99,9 +101,10 @@ def natural_controls(times, p, q):
 
 
 class Trajectory:
-    def __init__(self, keys, interpolation="linear"):
+    def __init__(self, keys, interpolation="linear", disturbance=None):
         need(interpolation in ("linear", "cubic"), "未知的轨迹插值方式")
         self.interpolation = interpolation
+        self.disturbance = Disturbance(disturbance) if disturbance is not None else None
         need(isinstance(keys, list) and keys, "轨迹至少需要一个关键帧")
         self.times = [scalar(k["t"], "轨迹时间") for k in keys]
         need(all(x < y for x, y in zip(self.times, self.times[1:])), "关键帧时间必须严格递增")
@@ -114,6 +117,12 @@ class Trajectory:
             self.controls = natural_controls(self.times, self.p, self.q)
 
     def at(self, t):
+        p, q = self.nominal(t)
+        if self.disturbance is None:
+            return p, q
+        return self.disturbance.apply(t, p, q)
+
+    def nominal(self, t):
         t = scalar(t, "曝光时间")
         if len(self.times) == 1:
             return self.p[0].copy(), self.q[0].copy()
@@ -211,6 +220,34 @@ def read_camera(d, fps, frames, base):
 
 
 @dataclass(frozen=True)
+class Lamp:
+    enabled: bool
+    target: np.ndarray
+    distance: float
+    radius: float
+    strength: float
+    roughness: float
+
+    @property
+    def fields(self):
+        return dict(enabled=self.enabled,target=self.target.tolist(),distance=self.distance,
+                    radius=self.radius,strength=self.strength,roughness=self.roughness)
+
+
+def lamp_spec(d):
+    need(isinstance(d,dict) and set(d)=={"enabled","target","distance","radius","strength","roughness"}
+         and type(d["enabled"]) is bool, "真实光影参数不完整")
+    center = array(d["target"],3,"灯光照向的世界坐标")
+    distance = scalar(d["distance"],"灯距")
+    radius = scalar(d["radius"],"灯面半径")
+    strength = scalar(d["strength"],"灯光强度")
+    roughness = scalar(d["roughness"],"表面粗糙度")
+    need(0 < distance <= 1e6 and 0 <= radius <= distance and 0 <= strength <= 100
+         and .05 <= roughness <= 1, "请检查灯距、灯面半径、亮度和粗糙度")
+    return Lamp(d["enabled"],center,distance,radius,strength,roughness)
+
+
+@dataclass(frozen=True)
 class Imaging:
     body: float
     background: float
@@ -220,17 +257,27 @@ class Imaging:
     blur: float
     supersample: int
     motion_samples: int
+    shot_noise: float = 0
+    falloff: float = 0
+    backdrop: bool = False
+    lamp: Lamp | None = None
 
 
 def imaging(d):
     numeric = {k:scalar(d.get(k,v),k) for k,v in (("body",210),("background",132),
-               ("ambient",.65),("noise",0),("blur",0))}
+               ("ambient",.65),("noise",0),("blur",0),("shot_noise",0),("falloff",0))}
     need(0 <= numeric["body"] <= 255 and 0 <= numeric["background"] <= 255,
          "灰度范围为 0 至 255")
     need(0 <= numeric["ambient"] <= 1 and numeric["noise"] >= 0 and numeric["blur"] >= 0,
          "环境光系数或噪声、模糊参数越界")
+    need(numeric["shot_noise"] == 0 or .01 <= numeric["shot_noise"] <= 128,
+         "灰度 128 处光子噪声须为 0 或 0.01 至 128")
+    need(0 <= numeric["falloff"] <= .95 and type(d.get("backdrop", False)) is bool,
+         "检查暗角衰减和实验布景开关")
     light = unit(array(d.get("light",[1,-1,2]),3,"light"),"光源方向")
-    return Imaging(**numeric, light=light, supersample=integer(d.get("supersample",2), "supersample",1,8),
+    return Imaging(**numeric, light=light, backdrop=d.get("backdrop",False),
+                   lamp=lamp_spec(d["lamp"]) if "lamp" in d else None,
+                   supersample=integer(d.get("supersample",2), "supersample",1,8),
                    motion_samples=integer(d.get("motion_samples",5),"motion_samples",1,255))
 
 
@@ -279,16 +326,21 @@ class Scene:
         self.fps = scalar(spec["fps"],"帧率")
         need(self.fps > 0, "帧率必须是正数")
         self.frames = integer(spec["frames"],"帧数",1,2**31-1)
-        self.track = Trajectory(spec["trajectory"], spec.get("interpolation", "linear"))
+        need("disturbance" not in spec or type(spec["disturbance"]) is dict, "运动扰动参数须为对象")
+        self.track = Trajectory(spec["trajectory"], spec.get("interpolation", "linear"), spec.get("disturbance"))
         self.light = imaging(spec.get("imaging",{}))
         self.format = spec.get("format","png")
         need(self.format in ("png","bmp"),"只支持无损 PNG 或灰度 BMP")
         self.cameras = {}
+        self.shading = {}
         names = set()
         self.total = 0
         for item in spec["cameras"]:
             cam = read_camera(item,self.fps,self.frames,self.path.parent)
             need(cam.name.casefold() not in names,"机位名重复")
+            if self.light.backdrop or self.light.falloff:
+                from .sensor import prepare
+                cam, self.shading[cam.name] = prepare(cam, self.light, self.seed)
             names.add(cam.name.casefold())
             self.cameras[cam.name] = cam
             remaining = self.frames-len(cam.drop)
