@@ -311,6 +311,7 @@ dialog.photo{width:min(1120px,92vw)}
   #timeText{font-size:12px}
   .numFrame{margin-right:5px}
 }
+@media(max-width:865px){.floatbar.layers{top:50px}.floatbar.views button{padding-inline:6px}}
 @media(prefers-reduced-motion:reduce){*,*:after,*:before{transition:none!important;animation-duration:3s!important}}
 
 #outputProgress .fill{margin-top:10px}

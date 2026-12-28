@@ -50,7 +50,7 @@ function tab(key,reset=false){
       u.panels.signature=null
     }
     if(key==='camera')u.v.preset('rig')
-    else if(old==='camera'||u.v.view==='rig'||reset)u.v.preset('iso')
+    else if(old==='camera'||u.v.view==='rig'||reset)u.v.preset(reset&&project().interpolation==='cubic'?'follow':'iso')
     else if(key==='motion')u.v.preset('fit')
     refresh(true)
   }else side()
@@ -132,7 +132,7 @@ function help(){
   dialog('飞行工坊使用说明',`<div class="guide">
     <h3>从示例开始</h3><p>打开示例后直接播放。按住左键可向任意方向转动视角，用右键平移，滚轮缩放。点上方的机腹或俯视查看两面。</p>
     <h3>飞机与标记</h3><p>在飞机页导入网格，确定机头、机背、翼展和原点。布点页可选纯黑、黑底白圆或混合，点击重新布点。随机种子固定时布局可重复。点位图并排显示两面。单击圆点可选点，清单列出机体毫米坐标。标记红色表示检查未通过。</p>
-    <h3>轨迹和相机</h3><p>拖动时间轴，按 K 在两帧间插入位姿。选择菱形，拖动彩色轴或旋转环。拖动菱形可改时间。相机页能拖动光心和目标点，镜头主点以左上像素中心为 (0,0)。每台相机使用共同帧数，帧率和开拍时刻可以独立设置。</p>
+    <h3>轨迹和相机</h3><p>选择“跟随”可让飞机保持在画面中央，选择“整段轨迹入镜”可查看全部运动。新建工程默认平滑过渡，位置和转动在关键帧两侧保持速度、加速度连续。旧工程保留原插值，可在轨迹页切换。拖动时间轴，按 K 在两帧间插入位姿。选择菱形，拖动彩色轴或旋转环。拖动菱形可改时间。相机页能拖动光心和目标点，镜头主点以左上像素中心为 (0,0)。每台相机使用共同帧数，帧率和开拍时刻可以独立设置。</p>
     <h3>保存和输出</h3><p>Ctrl S 另存独立工程，Ctrl O 重开。小图显示曝光中点的几何预览。精确预览和数据生成使用同一套成像程序。原图和标定可用于求解，含答案的真值和场景输入须单独保管。</p>
     <h3>快捷键</h3><p>空格 播放　← → 逐帧　F 适合窗口　I 点号　Tab 展开主视区　Esc 退出贴点　Ctrl Z 撤销　Ctrl Y 重做</p>
     <p class="hint">示例几何来自 NASA X-57 Maxwell，经坐标对齐、减面与等比缩放。1.20 m 是教学设定。NASA 未认证此实验或结果。</p></div>`,btn('close','知道了',null,'primary'),'guideBox')
@@ -165,7 +165,7 @@ async function run(action){
     case 'help':help();break
     case 'rename':confirm('修改工程名称',input('name','工程名称',u.p.name,'maxlength="80" autofocus'),'renamed','确定');break
     case 'renamed':change(()=>{u.p.name=current('name')});close();break
-    case 'open':case 'demo':case 'import':return u.workspace.ask(id)
+    case 'open':case 'demo':case 'previousDemo':case 'import':return u.workspace.ask(id)
     case 'proceed':return u.workspace.proceed()
     case 'importApply':return u.workspace.applyImport()
     case 'save':return u.desktop.save()
@@ -244,7 +244,7 @@ async function run(action){
     case 'eye':case 'target':
       if(!u.v.options.cameras)preset('rig')
       setMode(id);break
-    case 'aim':change(()=>{camera().target=poseAt(keys(),u.time).p});break
+    case 'aim':change(()=>{camera().target=poseAt(keys(),u.time,s.interpolation).p});break
     case 'intrinsicsAll':
       confirm('复制相机内参','<p>将 '+cameraTag(u.ci)+' 的分辨率、镜头内参与畸变系数应用到所有相机，保留各自位置、朝向和时钟。</p>','copyK','应用');break
     case 'copyK':{
@@ -343,7 +343,7 @@ async function startup(){
     move:guarded((i,t)=>change(()=>{keys()[i].t=t;u.time=t})),
     play:active=>{
       if(active&&u.tab==='motion')u.mode=null
-      if(active&&u.v.fixedView&&!u.v.whole&&!u.v.options.cameras)u.v.preset('fit',true)
+      if(active&&u.v.view!=='follow'&&u.v.fixedView&&!u.v.whole&&!u.v.options.cameras)u.v.preset('fit',true)
       side()
     }
   })

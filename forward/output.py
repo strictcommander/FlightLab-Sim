@@ -65,6 +65,7 @@ def render_dataset(scene, out, progress=None):
     json_file(truth/"convention.json",dict(schema=SCHEMA,seed=scene.seed,unit="m",
               time="s",world="right_handed_Z_up",body="X_forward_Y_left_Z_up",
               quaternion="xyzw",camera="opencv_right_down_forward",pose="Xworld=R(q)Xbody+p",
+              interpolation=scene.track.interpolation,
               instant="曝光中点",visible="点心在图像范围内、深度为正且无更近三角面遮挡",
               area_px="整个标记在曝光内的平均可见投影面积，单位为像素，含黑色外圈",
               centroid="按面积加权，未施加光学模糊和读出噪声。面积为零则留空。"))

@@ -102,15 +102,17 @@ export class Timeline{
     if(this.playing){this.stop();return}
     const s=this.ui.p.scene
     if(this.ui.frame===s.frames-1||this.ui.time<0)this.frame(0)
-    this.begin=performance.now();this.base=this.ui.frame
     this.playing=true;this.playButton.innerHTML=icon('pause',16)
     this.events.play(true)
+    this.begin=performance.now();this.base=this.ui.time
   }
   tick(now){
     if(!this.playing)return
     const s=this.ui.p.scene
-    const i=Math.min(s.frames-1,this.base+Math.floor(Math.max(0,now-this.begin)*s.fps*Number($('#rate').value)/1000))
-    if(i!==this.ui.frame)this.seek(i/s.fps)
-    if(i===s.frames-1)this.stop()
+    // 视口按真实时间连续求值，采集帧号和取景图仍使用各机的离散时刻。
+    const end=(s.frames-1)/s.fps
+    const t=Math.min(end,this.base+Math.max(0,now-this.begin)*Number($('#rate').value)/1000)
+    if(t!==this.ui.time)this.seek(t)
+    if(t===end)this.stop()
   }
 }

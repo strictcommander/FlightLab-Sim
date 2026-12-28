@@ -86,6 +86,7 @@ export function changeField(u,key,value){
       need(value.slice(1)!==p.body[other].slice(1),'机头和机背不能指向同一根轴。请先修改另一个方向。')
       p.body[kind]=value;return
     }
+    case 'interpolation':s.interpolation=value;return
     case 'ownRate':if(value)c.fps=s.fps;else delete c.fps;return
     case 'drops':{
       need(!value||/^\d+(?:[\s,，]+\d+)*$/.test(value),'丢帧序号请用逗号或空格分隔')
@@ -123,7 +124,7 @@ export function insertKey(u,t,copy=false){
   const keys=u.p.scene.trajectory
   need(Number.isFinite(t),'请填写有效的关键帧时刻')
   need(!keys.some(k=>Math.abs(k.t-t)<1e-10),'该时刻已有关键帧，请选中它再修改。')
-  const a=copy?structuredClone(keys[u.ki]):poseAt(keys,t)
+  const a=copy?structuredClone(keys[u.ki]):poseAt(keys,t,u.p.scene.interpolation)
   let j=keys.findIndex(k=>k.t>t)
   if(j<0)j=keys.length
   keys.splice(j,0,{t,p:a.p,q:a.q});u.ki=j;u.time=t

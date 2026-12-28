@@ -1,4 +1,5 @@
 // 工程保存输入模型；送往成像器的快照保存已经变换到机体系的模型。
+import {spline,evaluate} from './motion.js'
 import {Euler,Quaternion,Vector3,Matrix4} from 'three'
 const decoder=new TextDecoder('utf-8',{fatal:true}),encoder=new TextEncoder()
 export const V=a=>new Vector3(...a),norm=a=>V(a).length(),deg=Math.PI/180
@@ -7,7 +8,7 @@ export function need(ok,reason){if(!ok)throw new Error(reason)}
 export const vec=(v,n=3)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite)
 export function xyzEuler(v){return new Quaternion().setFromEuler(new Euler(v[0]*deg,v[1]*deg,v[2]*deg,'ZYX')).toArray()}
 export function angles(q){const a=new Euler().setFromQuaternion(new Quaternion(...q),'ZYX');return [a.x/deg,a.y/deg,a.z/deg]}
-export function poseAt(keys,t){
+export function poseAt(keys,t,mode='linear'){
   need(keys.length>0,'请至少保留一个姿态关键帧')
   if(keys.length===1)return {p:[...keys[0].p],q:[...keys[0].q]}
   const end=keys.length-1
@@ -15,6 +16,7 @@ export function poseAt(keys,t){
   let l=0,r=end
   while(r-l>1){const m=(l+r)>>1;if(keys[m].t<t)l=m;else r=m}
   const a=keys[l],b=keys[r],u=Math.min(1,Math.max(0,(t-a.t)/(b.t-a.t)))
+  if(mode==='cubic')return evaluate(spline(keys)[l],u)
   return {p:V(a.p).lerp(V(b.p),u).toArray(),q:new Quaternion(...a.q).slerp(new Quaternion(...b.q),u).normalize().toArray()}
 }
 export function tick(s,c,i){return i/(c.fps??s.fps)+(c.offset??0)}
@@ -43,7 +45,7 @@ export function blankProject(name='新建实验'){
   return {schema:'flightlab.studio/1',name,source:{name:'',credit:''},
     body:{nose:'+X',up:'+Z',width:1.2,origin:[0,0,0],trim:[0,0,0]},
     layout:{count:36,diameter:22,padding:32,style:'black',whiteFraction:0.4,inner:0.56,zone:'both',symmetric:false,tolerance:0.5,seed:36},
-    scene:{schema:'flightlab.forward/1',mesh:'model.npz',format:'png',seed:1234,fps:24,frames:72,
+    scene:{schema:'flightlab.forward/1',mesh:'model.npz',format:'png',interpolation:'cubic',seed:1234,fps:24,frames:72,
       trajectory:[[0,[-.23,-.045,.03],[5,-5,-12]],[1,[0,.08,.09],[19,2,7]],[2,[.19,0,.015],[-12,8,19]],[3,[.27,-.12,-.03],[-4,-5,4]]].map(([t,p,a])=>({t,p,q:xyzEuler(a)})),
       cameras:[defaultCamera('cam0',-55,1.86),defaultCamera('cam1',50,1.42),defaultCamera('cam2',135,-1.55),defaultCamera('cam3',-140,-1.84)],
       imaging:{body:220,background:110,ambient:0.68,light:[1,-1,2],noise:0,blur:0,supersample:2,motion_samples:5},markers:[]}}
@@ -106,6 +108,8 @@ export function controlsCheck(p,m){
   need([z.body,z.background].every(x=>Number.isFinite(x)&&x>=0&&x<=255)&&z.ambient>=0&&z.ambient<=1&&Number.isFinite(z.ambient)&&[z.noise,z.blur].every(x=>Number.isFinite(x)&&x>=0),'检查灰度、环境光、噪声和模糊')
   need(Number.isInteger(z.supersample)&&z.supersample>=1&&z.supersample<=8&&Number.isInteger(z.motion_samples)&&z.motion_samples>=1&&z.motion_samples<=255,'检查空间与时间采样数')
   need(Array.isArray(s.trajectory)&&s.trajectory.length&&s.trajectory.every((k,i)=>Number.isFinite(k.t)&&vec(k.p)&&vec(k.q,4)&&Math.abs(Math.hypot(...k.q)-1)<1e-6&&(!i||k.t>s.trajectory[i-1].t)),'关键帧时间须严格递增，位姿须为有效数值')
+  need(s.interpolation===undefined||['linear','cubic'].includes(s.interpolation),'未知的轨迹插值方式')
+  if(s.interpolation==='cubic')spline(s.trajectory)
   need(Array.isArray(s.cameras)&&s.cameras.length&&new Set(s.cameras.map(c=>String(c.id).toLowerCase())).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
   for(const c of s.cameras){
     const p=c.id+' 的'

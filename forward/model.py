@@ -72,8 +72,36 @@ def asset(base, ref):
     return file
 
 
+def natural_controls(times, p, q):
+    """非等间距自然三次样条。每段的四个控制点同时包含平移与已选向的四元数。"""
+    y = np.column_stack((p, q))
+    h = np.diff(times)
+    d = np.zeros_like(y)
+    upper = np.zeros(len(y))
+    for i in range(1, len(y)-1):
+        left, right = h[i-1], h[i]
+        diag = 2*(left+right)-left*upper[i-1]
+        upper[i] = right/diag
+        slope = (y[i+1]-y[i])/right - (y[i]-y[i-1])/left
+        d[i] = (6*slope-left*d[i-1])/diag
+    for i in range(len(y)-2, 0, -1):
+        d[i] -= upper[i]*d[i+1]
+    a, b = y[:-1], y[1:]
+    k = h[:, None]**2/18
+    c = a+(b-a)/3-k*(2*d[:-1]+d[1:])
+    e = b+(a-b)/3-k*(2*d[1:]+d[:-1])
+    controls = np.stack((a, c, e, b), axis=1)
+    # 同段控制点在同一开半空间内，整条曲线不可能碰到零四元数。
+    axis = q[:-1]+q[1:]
+    need(np.isfinite(controls).all() and (np.einsum('ntj,nj->nt', controls[:, :, 3:], axis) > 0).all(),
+         "无法保证姿态连续，请调整关键帧间隔或增加中间姿态")
+    return controls
+
+
 class Trajectory:
-    def __init__(self, keys):
+    def __init__(self, keys, interpolation="linear"):
+        need(interpolation in ("linear", "cubic"), "未知的轨迹插值方式")
+        self.interpolation = interpolation
         need(isinstance(keys, list) and keys, "轨迹至少需要一个关键帧")
         self.times = [scalar(k["t"], "轨迹时间") for k in keys]
         need(all(x < y for x, y in zip(self.times, self.times[1:])), "关键帧时间必须严格递增")
@@ -82,6 +110,8 @@ class Trajectory:
         for j in range(1, len(self.q)):
             if np.dot(self.q[j-1], self.q[j]) < 0:
                 self.q[j] *= -1
+        if interpolation == "cubic":
+            self.controls = natural_controls(self.times, self.p, self.q)
 
     def at(self, t):
         t = scalar(t, "曝光时间")
@@ -95,6 +125,11 @@ class Trajectory:
         need(a <= t <= b, f"轨迹没有覆盖曝光时间 {t:.12g} 秒，需覆盖首帧开曝光至末帧关曝光")
         j = min(len(self.times)-2, bisect_right(self.times, t)-1)
         alpha = (t-self.times[j])/(self.times[j+1]-self.times[j])
+        if self.interpolation == "cubic":
+            u, v = alpha, 1-alpha
+            weights = np.array([v**3, 3*u*v*v, 3*u*u*v, u**3])
+            value = weights @ self.controls[j]
+            return value[:3], unit(value[3:], "插值姿态")
         p = (1-alpha)*self.p[j]+alpha*self.p[j+1]
         # 用 sinc 写球面插值，两个姿态相同时也取精确极限。
         r, s = self.q[j:j+2]
@@ -244,7 +279,7 @@ class Scene:
         self.fps = scalar(spec["fps"],"帧率")
         need(self.fps > 0, "帧率必须是正数")
         self.frames = integer(spec["frames"],"帧数",1,2**31-1)
-        self.track = Trajectory(spec["trajectory"])
+        self.track = Trajectory(spec["trajectory"], spec.get("interpolation", "linear"))
         self.light = imaging(spec.get("imaging",{}))
         self.format = spec.get("format","png")
         need(self.format in ("png","bmp"),"只支持无损 PNG 或灰度 BMP")

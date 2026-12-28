@@ -8,7 +8,7 @@ import {CameraStrip,markGeometry,physicalMaterial} from './optics.js'
 
 const Z=new T.Vector3(0,0,1),colors=[0x2354ce,0x078278,0xb9651f,0x704ec3,0x448214,0xaf285f]
 const presets={
-  iso:[[1.05,-1.48,1.2],[0,0,1]],top:[[0,0,1],[1,0,0]],bottom:[[0,0,-1],[1,0,0]],
+  follow:[[.93,-1.55,2.08],[0,0,1]],iso:[[1.05,-1.48,1.2],[0,0,1]],top:[[0,0,1],[1,0,0]],bottom:[[0,0,-1],[1,0,0]],
   side:[[0,-1,0],[0,0,1]],front:[[1,0,0],[0,0,1]],rig:[[1,-.28,.23],[0,0,1]]}
 function lines(points,color,opacity=1,segments=false){
   const G=new T.BufferGeometry().setFromPoints(points)
@@ -177,7 +177,12 @@ export class Viewport{
     if(s.trajectory.length>1&&(time<s.trajectory[0].t-1e-10||time>s.trajectory.at(-1).t+1e-10)){
       this.model.visible=false;this.markerRing.visible=false
     }else{
-      const x=poseAt(s.trajectory,time)
+      const x=poseAt(s.trajectory,time,s.interpolation)
+      if(this.view==='follow'){
+        // 相机和观察中心平移相同的量，保留用户拖动后的方向与倍率。
+        const delta=V(x.p).sub(this.model.position)
+        this.cam.position.add(delta);this.track.target.add(delta)
+      }
       this.model.visible=true;this.model.position.fromArray(x.p);this.model.quaternion.fromArray(x.q)
       this.model.updateMatrixWorld()
     }
@@ -201,7 +206,15 @@ export class Viewport{
     }
     if(this.options.path){
       const points=s.trajectory.map(k=>V(k.p))
-      this.route.add(lines(points,0x1b60e0,.9))
+      const path=[points[0]]
+      for(let j=1;j<points.length;j++){
+        const a=s.trajectory[j-1].t,b=s.trajectory[j].t
+        if(s.interpolation==='cubic'){
+          for(let k=1;k<24;k++)path.push(V(poseAt(s.trajectory,a+(b-a)*k/24,s.interpolation).p))
+        }
+        path.push(points[j])
+      }
+      if(path.length>1)this.route.add(lines(path,0x1b60e0,.9))
       for(const [i,p] of points.entries()){
         const dot=new T.Mesh(new T.SphereGeometry(a*.011,16,10),new T.MeshBasicMaterial({
           color:i===this.activeKey?0xf17425:0x285bcc,depthTest:false,depthWrite:false,transparent:true,opacity:.94}))
@@ -260,7 +273,12 @@ export class Viewport{
     const addMesh=(q,a)=>{
       for(let i=0;i<pos.length;i+=3)include(point.fromArray(pos,i).applyQuaternion(q).add(a))
     }
-    if(whole||this.options.path&&!cfg||rig)fitTrajectory(surface,this.project.scene.trajectory,include)
+    if(key==='follow'){
+      // 按机体原点的包围球确定固定倍率，不随姿态缩放。
+      let maxR=0
+      for(let i=0;i<pos.length;i+=3)maxR=Math.max(maxR,point.fromArray(pos,i).length())
+      include(this.model.position,maxR)
+    }else if(whole||this.options.path&&!cfg||rig)fitTrajectory(surface,this.project.scene.trajectory,include,this.project.scene.interpolation)
     else addMesh(this.model.quaternion,this.model.position)
     if(rig){
       for(const c of this.project.scene.cameras){include(V(c.eye));include(V(c.target))}
@@ -329,9 +347,10 @@ export class Viewport{
     this.track.update()
     if(!this.project||!this.surface)return
     try{
-      if(this.filmDirty&&t-this.lastShot>90){
+      if(this.filmDirty&&!this.pendingStrip&&t-this.lastShot>=1000/30){
         this.filmDirty=false;this.lastShot=t
-        this.strip.draw(this.project.scene,this,this.items,this.frame??0)
+        this.pendingStrip=this.strip.draw(this.project.scene,this,this.items,this.frame??0)
+          .catch(e=>this.cb.error(e.message)).finally(()=>{this.pendingStrip=null})
       }
       if(this.dirty){
         this.dirty=false

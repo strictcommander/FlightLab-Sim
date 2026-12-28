@@ -130,7 +130,7 @@ export class CameraStrip {
       vertexShader:'varying vec2 tex;void main(){tex=uv;gl_Position=vec4(position.xy,0.,1.);}',fragmentShader:lens,
       depthWrite:false,depthTest:false
     })))
-    this.imageBuffer=null
+    this.buffers=new WeakMap()
   }
   render(world,model,s,c,time,canvas,scale){
     const r=this.renderer,u=this.uniforms,pad=c.dist.some(x=>x!==0)?1.4:1
@@ -141,7 +141,7 @@ export class CameraStrip {
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
     u.K.value.fromArray(c.K);u.D.value.fromArray(c.dist);u.k3.value=c.dist[4];u.dims.value.set(c.width,c.height);u.pad.value=pad
     this.obj.setSize(Math.ceil(w*pad*1.35),Math.ceil(h*pad*1.35));this.dest.setSize(w,h)
-    const pose=poseAt(s.trajectory,time)
+    const pose=poseAt(s.trajectory,time,s.interpolation)
     model.position.fromArray(pose.p);model.quaternion.fromArray(pose.q)
     const dist=V(c.eye).distanceTo(model.children[0].geometry.boundingSphere.center.clone().applyQuaternion(model.quaternion).add(model.position))
     calibrated(this.sensor,c,Math.max(scale*1e-5,dist-scale*3),dist+scale*4,pad)
@@ -149,11 +149,18 @@ export class CameraStrip {
     r.setRenderTarget(this.obj);r.setClearColor(new T.Color(gray,gray,gray),1)
     r.render(world,this.sensor)
     r.setRenderTarget(this.dest);r.render(this.pass,this.composite)
-    if(!this.imageBuffer||this.imageBuffer.length!==px*4)this.imageBuffer=new Uint8Array(px*4)
-    r.readRenderTargetPixels(this.dest,0,0,w,h,this.imageBuffer)
+    // 每台相机独用一块读回区，四路都提交后再等待显卡，避免阻塞主画面。
+    let pixels=this.buffers.get(canvas)
+    if(pixels?.length!==px*4){
+      pixels=new Uint8Array(px*4)
+      this.buffers.set(canvas,pixels)
+    }
+    const read=r.readRenderTargetPixelsAsync(this.dest,0,0,w,h,pixels)
     r.setRenderTarget(null)
-    const data=new Uint8ClampedArray(this.imageBuffer.buffer)
-    canvas.getContext('2d',{alpha:false}).putImageData(new ImageData(data,w,h),0,0)
+    return read.then(()=>{
+      const data=new Uint8ClampedArray(pixels.buffer)
+      return ()=>canvas.getContext('2d',{alpha:false}).putImageData(new ImageData(data,w,h),0,0)
+    })
   }
   draw(s,air,items,i){
     const group=air.model,op=group.position.clone(),oq=group.quaternion.clone(),r=this.renderer
@@ -163,6 +170,7 @@ export class CameraStrip {
       m.uniforms.sun.value.fromArray(s.imaging.light).normalize()
       m.uniforms.ambient.value=s.imaging.ambient;m.uniforms.body.value=s.imaging.body/255
     }
+    const pending=[]
     try{
       for(const [index,canvas] of items){
         const c=s.cameras[index],t=tick(s,c,i)+c.exposure/2
@@ -170,11 +178,15 @@ export class CameraStrip {
         const reason=c.drop.includes(i)?'本帧丢弃':bad?'超出轨迹':''
         canvas.closest('.monitor').classList.toggle('unseen',!!reason)
         canvas.nextElementSibling.textContent=reason
-        if(!reason)this.render(air.world,group,s,c,t,canvas,air.surface.span)
+        if(!reason)pending.push(this.render(air.world,group,s,c,t,canvas,air.surface.span))
       }
     }finally{
       group.position.copy(op);group.quaternion.copy(oq);group.visible=visible;group.updateMatrixWorld()
       r.setRenderTarget(null);r.setClearColor(bg,alpha);r.shadowMap.enabled=shadow
     }
+    // 拉齐同一时刻的机位再显示。工程切换后丢弃原工程的读回结果。
+    return Promise.all(pending).then(paints=>{
+      if(air.items===items&&air.project.scene===s)for(const paint of paints)paint()
+    })
   }
 }

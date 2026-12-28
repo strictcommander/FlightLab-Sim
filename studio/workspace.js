@@ -19,9 +19,10 @@ export class Workspace{
   async open(data){
     await work('正在读取工程',()=>this.accept(unpack(data)))
   }
-  async demo(){
+  async demo(alt=false){
     await work('正在载入演示工程',async()=>{
-      const file=await fetch('./demo.fls',{cache:'no-store'})
+      const source=alt?'demo.fls':(document.documentElement.dataset.primary??'demo.fls')
+      const file=await fetch('./'+encodeURIComponent(source),{cache:'no-store'})
       need(file.ok,'未找到演示工程，请检查软件目录。')
       this.accept(unpack(await file.arrayBuffer()),false,true)
     })
@@ -34,7 +35,7 @@ export class Workspace{
   proceed(){
     if(modal.open)close()
     if(this.files?.length)return this.chosen(this.files)
-    if(this.kind==='demo')return this.demo()
+    if(this.kind==='demo'||this.kind==='previousDemo')return this.demo(this.kind==='previousDemo')
     const el=this.kind==='open'?$('#openInput'):$('#modelInput')
     el.value='';el.click()
   }

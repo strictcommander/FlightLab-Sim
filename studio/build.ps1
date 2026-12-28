@@ -19,7 +19,8 @@ param(
     [string]$Compiler='g++.exe',
     [string]$Forward=(Join-Path $PSScriptRoot '..\forward'),
     [string]$Modules=(Join-Path $PSScriptRoot 'node_modules'),
-    [string]$Demo
+    [string]$Demo,
+    [string]$Primary
 )
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or ![Environment]::Is64BitProcess){throw '请在 Windows x64 中运行'}
@@ -51,6 +52,10 @@ $ui=Join-Path $out '界面'
 $licenses=Join-Path $out '许可'
 $views=@((Join-Path $src 'build.js'),$ui,$nodeModules)
 if($Demo){$views+=(Resolve-Path -LiteralPath $Demo).Path}
+if($Primary){
+    if(!$Demo){throw '指定主示例时请同时提供原示例'}
+    $views+=(Resolve-Path -LiteralPath $Primary).Path
+}
 $lib=Join-Path $sdk 'lib\net462'
 $core=Join-Path $lib 'Microsoft.Web.WebView2.Core.dll'
 $forms=Join-Path $lib 'Microsoft.Web.WebView2.WinForms.dll'

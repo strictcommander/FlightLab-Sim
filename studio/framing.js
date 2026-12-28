@@ -1,4 +1,5 @@
 import {Vector3,Quaternion,Box3} from 'three'
+import {spline,evaluate} from './motion.js'
 import {V} from './project.js'
 
 // 每个小包围盒都包住分区内全部顶点。任一时刻只需检查盒角，
@@ -21,7 +22,17 @@ function enclosure(mesh){
   }
   return points
 }
-export function fitTrajectory(surface,keys,include){
+// 曲线参数为每段的 0 到 1。用导数控制点限制最大弦差，包含关键帧之间的摆动。
+function curvature({controls,lower}){
+  const diff=(values,k)=>values.slice(1).map((b,i)=>b.map((x,j)=>k*(x-values[i][j])))
+  const d=diff(controls,3),dd=diff(d,2)
+  const max=(v,i,j)=>Math.max(...v.map(x=>Math.hypot(...x.slice(i,j))))
+  const speed=max(d,3)/lower
+  // 对单位化四元数 r，旋转点 r p r* 的二阶导数不超过
+  // 2 |p| (|r''| + |r'|²)，其中 |r''| ≤ |q''|/min|q| + 3 speed²。
+  return [max(dd,0,3),2*max(dd,3)/lower+8*speed*speed]
+}
+export function fitTrajectory(surface,keys,include,mode='linear'){
   if(!surface.enclosure)surface.enclosure=enclosure(surface.mesh)
   const points=surface.enclosure,v=new Vector3()
   const origin=new Vector3(),rot=new Quaternion()
@@ -29,6 +40,23 @@ export function fitTrajectory(surface,keys,include){
     origin.fromArray(keys[0].p);rot.fromArray(keys[0].q)
     for(const p of points)include(v.copy(p).applyQuaternion(rot).add(origin))
     include(origin);return
+  }
+  if(mode==='cubic'){
+    const radii=points.map(p=>p.length())
+    for(const part of spline(keys)){
+      const [pos,angle]=curvature(part)
+      // 限制取景计算量，误差界始终按实际分段数计算。
+      const n=Math.min(96,Math.max(1,Math.ceil(Math.sqrt((pos/surface.span+angle)*50))))
+      const k=1/(8*n*n)
+      for(let i=0;i<=n;i++){
+        const {p,q}=evaluate(part,i/n)
+        origin.fromArray(p);rot.fromArray(q)
+        for(let j=0;j<points.length;j++)
+          include(v.copy(points[j]).applyQuaternion(rot).add(origin),k*(pos+angle*radii[j]))
+        include(origin,k*pos)
+      }
+    }
+    return
   }
   for(let j=1;j<keys.length;j++){
     const a=keys[j-1],b=keys[j],start=new Quaternion(...a.q),end=new Quaternion(...b.q)

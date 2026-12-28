@@ -17,7 +17,9 @@ function model({p,v,mode,hasExample}){
     `<div class="model-name">${icon('box',22)}<div><b>${esc(p.source.name)}</b><span>${p.source.credit?esc(p.source.credit)+'　':''}${order(m.idx.length/3)} 个三角面</span></div></div>`+
     (p.source.origin?hint(p.source.origin):'')+
     pair('机长 × 翼展 × 高度',size.map(x=>fmt(x*1000,1)).join(' × ')+' mm')+
-    row(btn('import','导入模型','import','soft grow'),(hasExample?btn('demo','打开示例','book','line grow'):''))+
+    (document.documentElement.dataset.primary?
+      btn('import','导入模型','import','soft fill')+row(btn('demo','主示例','book','line grow'),btn('previousDemo','原始示例','book','line grow')):
+      row(btn('import','导入模型','import','soft grow'),(hasExample?btn('demo','打开示例','book','line grow'):'')))+
     hint('支持 GLB、glTF、STL、OBJ、PLY。可直接拖入模型。'))+
     section('尺寸与方向',num('body.width','横向总宽',b.width*1000,'mm')+
       two(select('nose','机头指向',b.nose,axes),select('up','机背指向',b.up,axes))+
@@ -73,13 +75,13 @@ function motion({p,ki,mode}){
     row(btn('translate','平移','move','line grow'+state(mode,'translate')),btn('rotate','旋转','rotate','line grow'+state(mode,'rotate')))+
     sub('世界坐标 · m')+triple('key.p',a.p)+sub('姿态角 · °')+triple('angle',angles(a.q),['横滚','俯仰','偏航']),
     countTag((ki+1)+' / '+k.length))+
-    section('分段运动',ki?pair('上一个关键帧',fmt(k[ki-1].t,6)+' s')+
-      pair('位移',fmt(delta,5)+' m')+num('speed','到达此帧的速度',segmentSpeed(k,ki),'m/s','any',disable(delta===0))+
-      hint('改速度会沿时间轴平移当前及后续关键帧。'):
-      hint(k.length===1?'单关键帧表示整段静止。':'这是第一个关键帧。选择后面的帧可调整分段速度。'))+
+    section('分段运动',select('interpolation','关键帧过渡',s.interpolation??'linear',{cubic:'平滑 · 速度与加速度连续',linear:'直线 · 最短弧'})+(ki?pair('上一个关键帧',fmt(k[ki-1].t,6)+' s')+
+      pair('位移',fmt(delta,5)+' m')+num('speed','位移 ÷ 时间',segmentSpeed(k,ki),'m/s','any',disable(delta===0))+
+      hint('按两端直线距离设置时间，会一起移动后续关键帧。'):
+      hint(k.length===1?'单关键帧表示整段静止。':'这是第一个关键帧。选择后面的帧可调整分段速度。')))+
     section('时间覆盖',pair('采集',s.frames+' 帧 × '+s.fps+' fps')+
-      (issues.length?info(issues[0],'warn')+btn('extend','延长首尾静止段','last','line fill'):info('轨迹覆盖了所有相机的曝光时段。','ok'))+
-      hint('位置分段直线插值。姿态按 Z、Y、X 组合，两个姿态间沿最短圆弧转动。单击时间轴选时刻，拖动菱形调整时间。')),
+      (issues.length?info(issues[0],'warn')+btn('extend','延长关键帧范围','last','line fill'):info('轨迹覆盖了所有相机的曝光时段。','ok'))+
+      hint((s.interpolation==='cubic'?'平滑曲线经过每个关键帧，转弯可越过两端位置。调整一帧会影响整条曲线。':'位置分段直线插值，姿态沿最短圆弧转动。')+'姿态按 Z、Y、X 组合。拖动菱形可调整时间。')),
     row(btn('keyadd','在当前时刻插入','key','primary grow'),btn('copykey','复制到新时刻','copy','line'))]
 }
 function camera({p,ci,mode,frame}){
