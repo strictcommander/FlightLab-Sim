@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞行工坊</title>
+<style>/* 样式 */</style>
+</head>
+<body>
+<header>
+  <a id="back" class="back" href="../" title="回到仿真总览"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>仿真总览</a>
+  <h1 id="title"></h1><span class="tag">仿真回放</span>
+  <span class="gap"></span><button id="info">工程说明</button><a id="edit" class="accent" href="./">编辑说明</a>
+</header>
+<div id="failure" role="alert" hidden></div>
+<main>
+  <section id="stage" aria-label="三维模型">
+    <canvas id="world" aria-label="拖动旋转，滚轮缩放，双击复位"></canvas>
+    <div class="views bar" aria-label="三维视角">
+      <button data-view="follow" aria-pressed="true">跟随</button><button data-view="whole">全轨迹</button><button data-view="top">机背</button><button data-view="bottom">机腹</button>
+    </div>
+    <div class="switches bar">
+      <button id="trail" aria-pressed="true">轨迹</button><button id="dots" aria-pressed="true">黑点</button><button id="reset" title="复位视角" aria-label="复位视角"><svg viewBox="0 0 24 24"><path d="M4 10a8.4 8.4 0 1 1 .5 6M4 4v6h6"/></svg></button>
+    </div>
+    <div id="orbitHint">拖动旋转 · 滚轮缩放</div>
+    <div id="scale"><span id="rule"></span><span id="ruleValue"></span></div>
+    <div id="altitude"></div>
+  </section>
+  <aside>
+    <div class="head"><h2>同步相机</h2><div class="bar" id="angles"><button data-cam="0" aria-pressed="true">四路</button><button data-cam="1">1</button><button data-cam="2">2</button><button data-cam="3">3</button><button data-cam="4">4</button></div></div>
+    <div id="mosaic">
+      <video id="film" muted playsinline preload="auto" aria-label="四路仿真画面"></video>
+      <button data-pick="1">C01</button><button data-pick="2">C02</button><button data-pick="3">C03</button><button data-pick="4">C04</button>
+    </div>
+    <div class="reading"><span id="caption"></span><button id="magnify" hidden aria-pressed="false">跟随放大</button></div>
+    <div id="metrics">
+      <div><label for="roll"><i></i>横滚</label><output id="roll"></output></div>
+      <div><label for="pitch"><i></i>机头仰角</label><output id="pitch"></output></div>
+      <div><label for="yaw"><i></i>偏航</label><output id="yaw"></output></div>
+    </div>
+  </aside>
+  <section class="timeline" aria-label="时间轴">
+    <div class="transport">
+      <button id="prev" aria-label="上一帧" title="上一帧 ←"><svg viewBox="0 0 24 24"><path d="M6 5v14m12-1-9-6 9-6Z"/></svg></button>
+      <button id="play" aria-label="播放" title="播放 / 暂停  空格" disabled><svg viewBox="0 0 24 24"><path class="start" d="M7 5 19 12 7 19Z"/><path class="pause" d="M8 5v14M16 5v14"/></svg></button>
+      <button id="next" aria-label="下一帧" title="下一帧 →"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 18l9-6-9-6Z"/></svg></button>
+      <select id="speed" aria-label="播放速度"><option value=".25">0.25 ×</option><option value=".5">0.5 ×</option><option value="1" selected>1 ×</option><option value="2">2 ×</option></select>
+      <div id="time"></div><div class="gap"></div>
+      <label class="frameLabel">帧号 <input id="frame" type="number" min="0" step="1" value="0"><span id="total"></span></label>
+    </div>
+    <div id="trace"><canvas id="chart"></canvas><div id="cursor"></div><input type="range" value="0" step="1" id="seek" min="0" aria-label="按帧定位"></div>
+  </section>
+</main>
+<dialog id="about"><div class="head"><h2>工程说明</h2><form method="dialog"><button aria-label="关闭">关闭</button></form></div>
+  <p id="desc"></p><p id="origin"></p><p id="coords"></p>
+  <p>空格播放或暂停，方向键逐帧查看。点击下方曲线定位时刻，点选相机画面放大，可以跟随放大查看黑点。再次点击画面返回四路。机背和机腹视角跟随机体转动。</p>
+  <div class="resources"><a id="file" download>可编辑工程</a><a id="csv" download>逐帧位姿</a><a id="points" download>黑点坐标</a><a id="source" rel="noreferrer" target="_blank">模型来源</a></div>
+</dialog>
+<script type="application/json" id="settings">{}</script>
+<script type="application/octet-stream" id="data"></script>
+<script>/* 回放 */</script>
+</body></html>
