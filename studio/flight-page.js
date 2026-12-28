@@ -2,6 +2,9 @@
 import * as T from 'three'
 import {TrackballControls} from 'three/examples/jsm/controls/TrackballControls.js'
 import {unpack,bodyMesh,angles,poseAt,V,need} from './project.js'
+import {perturb,difference,active} from './disturbance.js'
+import {PreviewLamp} from './lighting.js'
+import {trialControls,trialGrain,comparison} from './flight-trial.js'
 import {Surface,audit} from './surface.js'
 import {markGeometry,physicalMaterial} from './optics.js'
 
@@ -19,18 +22,25 @@ function read(){
   for(let i=0;i<a.length;i++)buf[i]=a.charCodeAt(i)
   return unpack(buf.buffer)
 }
-const {p,mesh}=read(),s=p.scene
+const {p,mesh}=read()
+let s=p.scene,trying=false
 const {frames,fps,trajectory:keys}=s,last=frames-1
 const surface=new Surface(bodyMesh(mesh,p.body))
-const at=t=>poseAt(keys,t,s.interpolation)
-const samples=Array.from({length:frames},(_,i)=>{
-  const a=at(i/fps),[r,pitch,y]=angles(a.q)
-  return {p:a.p,q:a.q,angles:[r,-pitch,y]}
-})
+// 录像时钟从开曝光算起，位姿与 CSV、可见性均在曝光中点求值。
+const shift=s.cameras[0].exposure/2
+const base=t=>poseAt(keys,t,s.interpolation)
+const programmed=Array.from({length:frames},(_,i)=>base(i/fps+shift))
+function capture(){
+  return programmed.map((b,i)=>{
+    const a=perturb(b,i/fps+shift,s.disturbance),[r,pitch,y]=angles(a.q)
+    return {...a,angles:[r,-pitch,y],delta:difference(b,a)}
+  })
+}
+let samples=capture()
 document.title=$('title').textContent=p.name
 $('desc').textContent=settings.description
 $('origin').textContent=p.source.credit+'。'+p.source.origin
-$('coords').textContent='世界坐标 Z 轴向上，机体 +X 指向机头，+Y 指向左翼。角度按 Z、Y、X 顺序组合。仰角以抬头为正，等于工程中绕 Y 轴角度的相反数。帧号从 0 开始。'
+$('coords').textContent='世界坐标 Z 轴向上，机体 +X 指向机头，+Y 指向左翼。角度按 Z、Y、X 顺序组合。仰角以抬头为正，等于工程中绕 Y 轴角度的相反数。帧号从 0 开始，时间和位姿取曝光中点。'
 for(const id of ['back','edit','file','csv','points','source'])$(id).href=settings[id]
 $('info').onclick=()=>{$('about').showModal();film.pause()}
 const summary=s.markers.length+' 个黑点 · 每机 '+frames+' 帧 · '+fps+' 帧/秒'
@@ -55,8 +65,11 @@ const report=audit(surface,s.markers,p.layout.padding/1000)
 need(report.issues.size===0,'工程的标记有冲突，不能播放。')
 const marks=new T.Mesh(markGeometry(surface,report),physicalMaterial(true,true))
 marks.renderOrder=2;plane.add(skin,marks)
+const lamp=new PreviewLamp(renderer,scene,skin,[sun,rim,pale])
+const grain=trialGrain([lamp.normalMaterial,lamp.surface])
 const maxRadius=surface.mesh.pos.reduce((best,x,i,pos)=>i%3===0?Math.max(best,Math.hypot(x,pos[i+1],pos[i+2])):best,0)
-const box=new T.Box3().setFromPoints(samples.map(a=>V(a.p)))
+const box=new T.Box3().setFromPoints(programmed.map(a=>V(a.p)))
+for(const a of samples)box.expandByPoint(V(a.p))
 const center=box.getCenter(new T.Vector3())
 const zFloor=box.min.z-maxRadius*.95,step=surface.mesh.bb.size[1]/4
 const grid=new T.GridHelper(step*96,96,0x85a8c7,0x85a8c7)
@@ -69,15 +82,24 @@ const future=new T.Line(lineGeo,new T.LineDashedMaterial({color:color(0x397096),
 future.computeLineDistances()
 const done=new T.Line(lineGeo.clone(),new T.LineBasicMaterial({color:0x004eae}))
 path.add(future,done)
-const pins=new T.BufferGeometry().setFromPoints(samples.filter((x,i)=>i%fps===0).map(x=>V(x.p)))
+const baseline=new T.Line(new T.BufferGeometry().setFromPoints(programmed.map(x=>V(x.p))),
+  new T.LineBasicMaterial({color:0x617c9a,transparent:true,opacity:.57}))
+baseline.visible=active(s.disturbance);path.add(baseline)
+const seconds=()=>samples.filter((x,i)=>i===Math.round(Math.round(i/fps)*fps)).map(x=>V(x.p))
+const pins=new T.BufferGeometry().setFromPoints(seconds())
 path.add(new T.Points(pins,new T.PointsMaterial({color:0x115496,size:4*renderer.getPixelRatio(),sizeAttenuation:false})))
 let dirty=true,mode='follow',stamp=0,frame=0,relative=new T.Quaternion()
+const follow=new T.Vector3()
+function focusPoint(){return mode==='whole'?center:mode==='follow'?follow:plane.position}
 const changed=()=>{dirty=true}
 controls.addEventListener('change',changed)
 function position(t){
-  const a=at(t)
+  const b=base(t+shift),a=perturb(b,t+shift,s.disturbance)
+  follow.fromArray(b.p)
   plane.position.fromArray(a.p);plane.quaternion.fromArray(a.q)
-  const focus=mode==='whole'?center:plane.position
+  lamp.apply(s.imaging,plane.position,maxRadius)
+  grain(trying?s.imaging:null,frame)
+  const focus=focusPoint()
   const delta=focus.clone().sub(controls.target)
   if(mode==='top'||mode==='bottom'){
     // 在机体坐标系内保留用户旋转的相对视角。
@@ -94,7 +116,8 @@ function position(t){
 function size(){
   const w=world.clientWidth,h=world.clientHeight,a=w/h
   if(!w||!h)return
-  const span=mode==='whole'?box.getSize(new T.Vector3()).length()+maxRadius*2:2*maxRadius
+  const span=mode==='whole'?box.getSize(new T.Vector3()).length()+maxRadius*2:
+    2*maxRadius+(mode==='follow'? .002*samples.reduce((m,x)=>Math.max(m,x.delta.mm),0):0)
   const height=Math.max(span/(1-Math.min(.34,106/h)),span/(a*.91))
   Object.assign(cam,{left:-height*a/2,right:height*a/2,bottom:-height/2,top:height/2})
   cam.updateProjectionMatrix()
@@ -106,7 +129,7 @@ const buttons=name=>Array.from(document.querySelectorAll('[data-'+name+']'))
 function setView(name){
   mode=name
   for(const b of buttons('view'))b.setAttribute('aria-pressed',String(b.dataset.view===mode))
-  const focus=mode==='whole'?center:plane.position
+  const focus=focusPoint()
   controls.target.copy(focus)
   const side=mode==='top'||mode==='bottom'
   const eye=side?V([0,0,mode==='top'?1:-1]).applyQuaternion(plane.quaternion):
@@ -209,12 +232,13 @@ function trace(){
 function show(i){
   frame=i
   if(selectedCam)cameraFrame()
-  $('time').textContent=(i/fps).toFixed(3)+' s'
+  $('time').textContent=(i/fps+shift).toFixed(3)+' s'
   $('seek').value=i
   $('cursor').style.left=100*i/last+'%'
   if(document.activeElement!==$('frame'))$('frame').value=i
   $('prev').disabled=i===0;$('next').disabled=i===last
   const sample=samples[i]
+  if(trying)$('delta').textContent='相对原轨迹  '+sample.delta.mm.toFixed(1)+' mm  ·  '+sample.delta.deg.toFixed(2)+'°'
   $('altitude').textContent='Z  '+sample.p[2].toFixed(3)+' m'
   const names=['roll','pitch','yaw']
   for(let j=0;j<3;j++)$(names[j]).textContent=(+sample.angles[j].toFixed(1)).toFixed(1)+'°'
@@ -276,7 +300,8 @@ $('frame').onchange=e=>{
 }
 $('frame').onkeydown=e=>{if(e.key==='Enter')e.target.blur()}
 document.addEventListener('keydown',e=>{
-  if($('about').open||e.altKey||e.metaKey||e.ctrlKey||e.target.matches('input:not([type=range]),select'))return
+  if(document.querySelector('dialog[open]')||e.altKey||e.metaKey||e.ctrlKey||e.target.matches('input:not(#seek),select'))return
+  if(e.key===' '&&e.target.matches('button,a'))return
   if(![' ','ArrowLeft','ArrowRight'].includes(e.key))return
   e.preventDefault()
   if(e.key===' '){if(!e.repeat)toggle()}
@@ -294,12 +319,35 @@ function animate(){
   if(dirty){scale();renderer.render(scene,cam);dirty=false}
   requestAnimationFrame(animate)
 }
+function changeScene(scene,on,moved){
+  s=scene;trying=on
+  if(moved){
+    samples=capture()
+    const vertices=samples.map(a=>V(a.p))
+    box.setFromPoints(vertices)
+    for(const a of programmed)box.expandByPoint(V(a.p))
+    box.getCenter(center)
+    grid.position.set(center.x,center.y,box.min.z-maxRadius*.95)
+    for(const [geometry,points] of [[lineGeo,vertices],[done.geometry,vertices],[pins,seconds()]]){
+      geometry.setFromPoints(points)
+      geometry.computeBoundingSphere()
+    }
+    future.computeLineDistances()
+    baseline.visible=active(s.disturbance)
+    size();trace()
+  }
+  position(stamp);show(frame)
+}
+const trial=trialControls(p,mesh,changeScene)
+comparison(settings,p.scene,(index,n)=>{trial(false);seek(index);selectCamera(n)})
 const params=new URLSearchParams(location.search)
 const first=Number(params.get('frame')||0)
 need(Number.isInteger(first)&&first>=0&&first<=last,'指定的帧号无效')
 show(first);stamp=first/fps;position(stamp)
 setView(buttons('view').find(b=>b.dataset.view===params.get('view'))?.dataset.view??'follow')
 selectCamera(0)
+if(params.get('tune')==='1')trial(true)
+if(settings.compare&&params.get('compare')==='1')$('compare').click()
 new ResizeObserver(()=>{size();trace()}).observe(document.body)
 new ResizeObserver(trace).observe($('trace'))
 world.addEventListener('webglcontextlost',()=>fail(new Error('三维显示已中断，请重新打开回放。')))

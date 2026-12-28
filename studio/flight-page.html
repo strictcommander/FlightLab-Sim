@@ -9,8 +9,13 @@
 <body>
 <header>
   <a id="back" class="back" href="../" title="回到仿真总览"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>仿真总览</a>
-  <h1 id="title"></h1><span class="tag">仿真回放</span>
-  <span class="gap"></span><button id="info">工程说明</button><a id="edit" class="accent" href="./">编辑说明</a>
+  <h1 id="title"></h1><span id="tag" class="tag">仿真回放</span>
+  <span class="gap"></span>
+  <nav>
+    <button id="compare" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg>光影对照</button>
+    <button id="tune" aria-pressed="false" aria-controls="trial"><svg viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>试调参数</span></button>
+    <button id="info">工程说明</button><a id="edit" class="accent" href="./">编辑说明</a>
+  </nav>
 </header>
 <div id="failure" role="alert" hidden></div>
 <main>
@@ -23,6 +28,7 @@
       <button id="trail" aria-pressed="true">轨迹</button><button id="dots" aria-pressed="true">黑点</button><button id="reset" title="复位视角" aria-label="复位视角"><svg viewBox="0 0 24 24"><path d="M4 10a8.4 8.4 0 1 1 .5 6M4 4v6h6"/></svg></button>
     </div>
     <div id="orbitHint">拖动旋转 · 滚轮缩放</div>
+    <div id="delta" hidden></div>
     <div id="scale"><span id="rule"></span><span id="ruleValue"></span></div>
     <div id="altitude"></div>
   </section>
@@ -33,6 +39,23 @@
       <button data-pick="1">C01</button><button data-pick="2">C02</button><button data-pick="3">C03</button><button data-pick="4">C04</button>
     </div>
     <div class="reading"><span id="caption"></span><button id="magnify" hidden aria-pressed="false">跟随放大</button></div>
+    <section id="trial" hidden aria-label="试调参数">
+      <div class="head"><h2>实时试调</h2><button id="restore">还原参数</button></div>
+      <div class="trialGroup">
+        <label class="enable"><input type="checkbox" id="motionOn">运动扰动</label>
+        <div id="motionFields"></div>
+      </div>
+      <div class="trialGroup">
+        <label class="enable"><input type="checkbox" id="lampOn">真实光影</label>
+        <div id="lampFields"></div>
+      </div>
+      <div class="trialGroup">
+        <label class="enable"><input type="checkbox" id="noiseOn">图像噪声</label>
+        <div id="noiseFields"></div>
+      </div>
+      <p>光影与机身噪声为实时预览。用飞行工坊打开试调工程，可按新参数生成四机原图。</p>
+      <div class="trialActions"><button id="saveDraft">保存试调工程</button><button id="resume" class="accent">返回录像</button></div>
+    </section>
     <div id="metrics">
       <div><label for="roll"><i></i>横滚</label><output id="roll"></output></div>
       <div><label for="pitch"><i></i>机头仰角</label><output id="pitch"></output></div>
@@ -53,8 +76,27 @@
 </main>
 <dialog id="about"><div class="head"><h2>工程说明</h2><form method="dialog"><button aria-label="关闭">关闭</button></form></div>
   <p id="desc"></p><p id="origin"></p><p id="coords"></p>
+  <p>试调时只更改三维预览、轨迹和曲线。返回录像会恢复拍摄时的参数，本次试调仍会保留到关闭页面。</p>
   <p>空格播放或暂停，方向键逐帧查看。点击下方曲线定位时刻，点选相机画面放大，可以跟随放大查看黑点。再次点击画面返回四路。机背和机腹视角跟随机体转动。</p>
   <div class="resources"><a id="file" download>可编辑工程</a><a id="csv" download>逐帧位姿</a><a id="points" download>黑点坐标</a><a id="source" rel="noreferrer" target="_blank">模型来源</a></div>
+</dialog>
+<dialog id="compareDialog" aria-labelledby="compareTitle">
+  <div class="head"><h2 id="compareTitle">同一帧的光影对照</h2><form method="dialog"><button aria-label="关闭光影对照">关闭</button></form></div>
+  <div id="picks" class="bar" aria-label="切换光影样帧"></div>
+  <div class="compareTop">
+    <span id="compareFrame"></span><label><input type="checkbox" id="sensorOn" checked>图像噪声</label>
+  </div>
+  <div id="split">
+    <div id="pair">
+      <img id="normalSample" alt="基础光照下的仿真原图局部" draggable="false">
+      <img id="litSample" alt="真实光影下的仿真原图局部" draggable="false">
+      <span id="divider"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/></svg></span>
+      <input type="range" id="balance" min="0" max="100" value="50" aria-label="左右拖动对照光影">
+    </div>
+    <div class="pairLabel">基础光照</div><div class="pairLabel right">真实光影</div>
+  </div>
+  <p>左右拖动分界线。两侧使用同一机位、曝光和姿态，关闭噪声可看清反光和投影。</p>
+  <div class="compareFoot"><a target="_blank" rel="noopener" id="original">查看带噪声的整帧原图</a><button id="toFrame" class="accent">定位到四机录像</button></div>
 </dialog>
 <script type="application/json" id="settings">{}</script>
 <script type="application/octet-stream" id="data"></script>

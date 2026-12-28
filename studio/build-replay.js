@@ -13,10 +13,29 @@ if(data.toString('ascii',0,4)!=='FLS1')throw Error('需要飞行工坊工程')
 const p=JSON.parse(data.toString('utf8',16,16+data.readUInt32LE(4)))
 const s=p.scene
 if(p.schema!=='flightlab.studio/1'||s.frames<2||s.fps<1||s.cameras.length!==4||
-    s.cameras.some(c=>(c.fps??s.fps)!==s.fps||c.drop.length||c.offset||c.exposure)||
+    s.cameras.some(c=>(c.fps??s.fps)!==s.fps||c.drop.length||c.offset||
+      c.exposure!==s.cameras[0].exposure||!Number.isFinite(c.exposure)||c.exposure<0)||
     s.markers.some(m=>m.style!=='black'))
-  throw Error('当前回放用于四机同步、无丢帧、瞬时曝光的纯黑点工程。')
+  throw Error('当前回放用于四机同步、无丢帧、曝光时长一致的纯黑点工程。')
 const settings=JSON.parse(fs.readFileSync(config,'utf8'))
+if(settings.compare){
+  const {directory,rows}=settings.compare
+  if(typeof directory!=='string'||!/^[\p{L}\p{N}_ -]+(?:\/[\p{L}\p{N}_ -]+)*$/u.test(directory)||
+     !Array.isArray(rows)||!rows.length)throw Error('光影对照需要独立的样帧目录和清单')
+  for(const row of rows){
+    const c=s.cameras.find(c=>c.id===row.cam)
+    if(!c||typeof row.code!=='string'||!/^[A-Za-z0-9_-]+$/.test(row.code)||!Number.isInteger(row.frame)||
+       row.frame<0||row.frame>=s.frames||typeof row.label!=='string'||!row.label.trim()||
+       !Array.isArray(row.region)||row.region.length!==4||!row.region.every(Number.isInteger))
+      throw Error('光影对照的机位、帧号、标识和区域必须有效')
+    const [x,y,X,Y]=row.region
+    if(x<0||y<0||X<=x||Y<=y||X>c.width||Y>c.height)throw Error('光影对照超出原图')
+    for(const suffix of ['','_0_0','_1_0','_0_1','_1_1']){
+      const name=path.resolve(path.dirname(dest),directory,row.code+suffix+'.png')
+      if(!fs.statSync(name).isFile())throw Error('光影样帧缺失 '+name)
+    }
+  }
+}
 // 每帧四个机位依次提供归一化的机体原点投影和实际可见点数。
 const valid=c=>Array.isArray(c)&&c.length===3&&c.every(Number.isFinite)&&Number.isInteger(c[2])&&c[2]>=0&&c[2]<=s.markers.length
 if(!Array.isArray(settings.monitor)||settings.monitor.length!==s.frames||
