@@ -202,6 +202,17 @@ namespace FlightLab {
                 else Problem(ex.Message);
             }
         }
+        internal static string PreviewArguments(Dictionary<string,object> d){
+            // 排除空白和参数分隔符。保留原始数字串，让成像器只转换一次。
+            string camera=TextOf(d,"cam");
+            object raw;
+            string time=d.TryGetValue("time",out raw)?raw as string:null;
+            if(!System.Text.RegularExpressions.Regex.IsMatch(camera,@"\A[A-Za-z0-9_-]{1,100}\z")
+                ||time==null||time.Length>32
+                ||!System.Text.RegularExpressions.Regex.IsMatch(time,@"\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z"))
+                throw new ArgumentException("预览参数无效");
+            return " --camera="+camera+" --time="+time+" --inline";
+        }
         async Task Run(string cmd,Dictionary<string,object> d){
             string exe=Path.Combine(root,"FlightRender","FlightRender.exe");
             if(!File.Exists(exe))throw new FileNotFoundException("缺少 FlightRender 成像器。请保持软件目录完整。");
@@ -209,11 +220,7 @@ namespace FlightLab {
             bool preview=cmd=="preview";
             string args=cmd+" --input -";
             if(preview){
-                string camera=TextOf(d,"cam");
-                double time=Convert.ToDouble(d["time"],CultureInfo.InvariantCulture);
-                if(!System.Text.RegularExpressions.Regex.IsMatch(camera,@"\A[A-Za-z0-9_-]{1,100}\z")||Double.IsNaN(time)||Double.IsInfinity(time))
-                    throw new ArgumentException("预览参数无效");
-                args+=" --camera="+camera+" --time "+time.ToString("R",CultureInfo.InvariantCulture)+" --inline";
+                args+=PreviewArguments(d);
                 current=null;
             }else{
                 Directory.CreateDirectory(target);

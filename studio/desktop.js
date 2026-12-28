@@ -60,7 +60,8 @@ export class Desktop{
     const preview=action==='preview'
     if(preview)need(!c.drop.includes(i),'这台相机在该帧设置了丢帧，请切换到有效帧。')
     const summary=`${cameraTag(u.ci)} · ${c.id}　#${i}　${c.width} × ${c.height} px　曝光中点 ${fmt(t+c.exposure/2,7)} s`
-    const args={bytes:transfer(pack(u.p,u.v.surface.mesh,true)),cam:c.id,time:t}
+    // 噪声由完整的开曝光时刻确定。保留可往返的十进制文本，不经中间层重新量化。
+    const args={bytes:transfer(pack(u.p,u.v.surface.mesh,true)),cam:c.id,time:String(t)}
     post(action,args)
     const job=u.job={action,phase:'running',time:t,index:i,rev:this.history.rev,detail:preview?summary:'正在加载网格',summary,
       done:0,total:action==='render'?estimates(s).images:0,project:u.p.name,boundary:u.v.report.open.size}
