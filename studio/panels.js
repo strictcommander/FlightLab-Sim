@@ -1,6 +1,7 @@
-import {$,$$,icon,escape as esc,button as btn,state,cameraColors,cameraTag} from './widgets.js'
+import {$,$$,icon,escape as esc,button as btn,cameraColors,cameraTag} from './widgets.js'
 import {inspect,tools} from './inspector.js'
-import {fmt,tick} from './project.js'
+import {fmt,tick,poseAt,motionAt} from './project.js'
+import {difference} from './disturbance.js'
 
 // 同一面板的每次输入只同步改变的属性。保留焦点、滚动位置和正在按下的按钮。
 function syncTree(dst,src){
@@ -54,7 +55,16 @@ export class Panels{
     }
     const [html,tail]=inspect(u)
     replace(host,html);replace($('#panelBottom'),tail)
+    this.motionDelta()
     if(reset)host.scrollTop=0
+  }
+  motionDelta(){
+    const el=$('[data-motion-delta]')
+    if(!el)return
+    const t=this.u.time,s=this.u.p.scene
+    if(!this.u.v.model.visible){el.textContent='超出轨迹';return}
+    const d=difference(poseAt(s.trajectory,t,s.interpolation),motionAt(s,t))
+    el.textContent=d.mm.toFixed(1)+' mm　'+d.deg.toFixed(2)+'°'
   }
   cameras(){
     const u=this.u,list=u.p.scene.cameras
@@ -90,6 +100,7 @@ export class Panels{
     this.stamp(u.frame);u.v.invalidate(true)
   }
   stamp(i){
+    this.motionDelta()
     const {p,ci}=this.u,s=p.scene,c=s.cameras[ci]
     const at=fmt(tick(s,c,i)+c.exposure/2,6)
     $('#camHint').textContent=cameraTag(ci)+'　#'+i+'　'+at+' s'+(c.drop.includes(i)?' · 丢帧':'')

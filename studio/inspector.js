@@ -1,5 +1,6 @@
-import {blankPlate,fmt,diskRadius,angles,segmentSpeed,exposureIssues,tick,V} from './project.js'
-import {escape as esc,num,input,two,triple,check,select,section,info,pair,row,button as btn,state,icon,axes,formatBytes,estimates,cameraTag,order,cameraColors} from './widgets.js'
+import {newDisturbance} from './disturbance.js'
+import {newLamp,blankPlate,fmt,diskRadius,angles,segmentSpeed,exposureIssues,tick,V} from './project.js'
+import {escape as esc,num,input,two,triple,check,select,section,info,pair,row,button as btn,state,icon,axes,formatBytes,estimates,cameraTag,order} from './widgets.js'
 
 export const tools={
   model:['飞机','飞机模型'],marks:['布点','表面标记'],motion:['轨迹','运动轨迹'],
@@ -66,11 +67,45 @@ function marks({p,v,selected,mode}){
     (issue?btn('marklist',issue+' 个标记需要检查','warning','warnbtn fill'):all.length?`<div class="pass">${icon('valid',15)}${all.length} 个标记通过边界与间距检查</div>`:'')+
     row(btn('layoutApply',all.length?'重新布点':'生成标记','generate','primary grow'),btn('marklist','逐点查看','list','line'))]
 }
+
+// 滑杆给出常用范围，数值输入框也能直接设置更大的合法值。
+function adjust(key,label,value,unit,max,step,min=0){
+  return '<div class="adjust"><span id="ctrl-'+key+'">'+label+'</span><input type="range" data-slide="'+key+
+    '" aria-label="'+label+'滑杆" min="'+min+'" max="'+Math.max(max,value)+'" step="'+step+'" value="'+fmt(value,9)+'">'+
+    num(key,'',value,unit,'any','aria-labelledby="ctrl-'+key+'"')+'</div>'
+}
+function movement(s){
+  const d=s.disturbance??newDisturbance()
+  const maxHz=d.attitude_deg?10.5:d.position_mm?4.8:d.gust_mps?1.55:0
+  const alias=s.cameras.some(c=>(c.fps??s.fps)<=2*maxHz)
+  return section('运动扰动',d.enabled?
+    adjust('disturbance.gust_mps','随机气流',d.gust_mps,'m/s',1.5,.01)+
+    adjust('disturbance.attitude_deg','姿态微振',d.attitude_deg,'°',2,.01)+
+    adjust('disturbance.position_mm','位置扰动',d.position_mm,'mm',25,.1)+
+    '<div class="row seed">'+num('disturbance.seed','运动种子',d.seed,'',1)+btn('rerollMotion','换一组','random','line')+'</div>'+
+    '<div class="pair delta"><span>偏离基准</span><strong data-motion-delta></strong></div>'+
+    hint('灰线和关键帧是基准，蓝线是实际轨迹。三项按长时均方根设置，填 0 可单独关闭。')+
+    (alias?info('部分相机的帧率不足以分辨最高振动频率，画面可能出现混叠。','warn'):''):
+    hint('开启后可分别调节气流、姿态微振和位置扰动，保留原关键帧。'),
+    check('disturbance.enabled','启用',d.enabled),'motionSettings')
+}
+function illumination(x){
+  const l=x.lamp??newLamp()
+  return section('真实光影',l.enabled?
+    adjust('lamp.strength','灯光强度',l.strength,'×',2.5,.01)+
+    adjust('lamp.roughness','表面粗糙度',l.roughness,'',1,.01,.05)+
+    two(num('lamp.distance','灯距',l.distance,'m'),num('lamp.radius','灯面半径',l.radius,'m'))+
+    sub('灯照向的世界坐标 · m')+triple('lamp.target',l.target)+
+    btn('lampAim','照向当前机体原点','target','line fill')+
+    hint('圆灯固定在世界中。灯面越大，阴影边缘越柔和。粗糙度越小，高光越集中。'):
+    hint('开启后，机翼和尾翼会投下阴影，反光随角度变化。'),
+    check('lamp.enabled','启用',l.enabled),'lampSettings')
+}
 function motion({p,ki,mode}){
   const s=p.scene,k=s.trajectory,a=k[ki],issues=exposureIssues(s)
   const choices=Object.fromEntries(k.map((x,i)=>[i,'关键帧 '+(i+1)+'　·　'+fmt(x.t,5)+' s']))
   const delta=ki?V(k[ki-1].p).distanceTo(V(a.p)):0
-  return [section('关键帧',row(select('keyIndex','',ki,choices),btn('delKey','','remove','line','title="移除当前关键帧" '+disable(k.length===1)))+
+  return [movement(s)+section('基准关键帧',row(select('keyIndex','',ki,choices),btn('delKey','','remove','line','title="移除当前关键帧" '+disable(k.length===1)))+
     num('key.t','时刻',a.t,'s')+
     row(btn('translate','平移','move','line grow'+state(mode,'translate')),btn('rotate','旋转','rotate','line grow'+state(mode,'rotate')))+
     sub('世界坐标 · m')+triple('key.p',a.p)+sub('姿态角 · °')+triple('angle',angles(a.q),['横滚','俯仰','偏航']),
@@ -78,10 +113,10 @@ function motion({p,ki,mode}){
     section('分段运动',select('interpolation','关键帧过渡',s.interpolation??'linear',{cubic:'平滑 · 速度与加速度连续',linear:'直线 · 最短弧'})+(ki?pair('上一个关键帧',fmt(k[ki-1].t,6)+' s')+
       pair('位移',fmt(delta,5)+' m')+num('speed','位移 ÷ 时间',segmentSpeed(k,ki),'m/s','any',disable(delta===0))+
       hint('按两端直线距离设置时间，会一起移动后续关键帧。'):
-      hint(k.length===1?'单关键帧表示整段静止。':'这是第一个关键帧。选择后面的帧可调整分段速度。')))+
+      hint(k.length===1?'单个关键帧的基准位姿保持不变。':'这是第一个关键帧。选择后面的帧可调整分段速度。')))+
     section('时间覆盖',pair('采集',s.frames+' 帧 × '+s.fps+' fps')+
       (issues.length?info(issues[0],'warn')+btn('extend','延长关键帧范围','last','line fill'):info('轨迹覆盖了所有相机的曝光时段。','ok'))+
-      hint((s.interpolation==='cubic'?'平滑曲线经过每个关键帧，转弯可越过两端位置。调整一帧会影响整条曲线。':'位置分段直线插值，姿态沿最短圆弧转动。')+'姿态按 Z、Y、X 组合。拖动菱形可调整时间。')),
+      hint((s.interpolation==='cubic'?'基准曲线经过每个关键帧，转弯可越过两端位置。调整一帧会影响整条曲线。':'位置分段直线插值，姿态沿最短圆弧转动。')+'姿态按 Z、Y、X 组合。拖动菱形可调整时间。')),
     row(btn('keyadd','在当前时刻插入','key','primary grow'),btn('copykey','复制到新时刻','copy','line'))]
 }
 function camera({p,ci,mode,frame}){
@@ -116,24 +151,33 @@ function camera({p,ci,mode,frame}){
 }
 function image({p}){
   const s=p.scene,x=s.imaging,w=exposureIssues(s),board=p.plate??blankPlate()
-  return [section('采集设置',
+  return [section('成像噪声',
+    adjust('image.noise','读出噪声',x.noise,'灰度',12,.1)+
+    adjust('image.shot_noise','光子噪声',x.shot_noise??0,'灰度',12,.1)+
+    adjust('image.blur','光学模糊',x.blur,'px',3,.01)+
+    adjust('image.falloff','暗角衰减',(x.falloff??0)*100,'%',95,1)+
+    check('image.backdrop','实验背景布',x.backdrop??false)+
+    hint('读出噪声是灰度标准差。光子噪声以灰度 128 为准，亮区波动更大。背景布为模拟纹理。'))+
+    illumination(x)+
+    section('光照与灰度',
+      two(num('image.body','机体灰度',x.body),num('image.background','背景灰度',x.background))+
+      adjust('image.ambient','环境光占比',x.ambient*100,'%',100,1)+
+      sub('指向光源的世界向量')+triple('image.light',x.light))+
+    section('采集设置',
     two(num('scene.frames','每机帧数',s.frames,'帧',1),num('scene.fps','全局帧率',s.fps,'fps'))+
     pair('全局首末帧间隔',fmt((s.frames-1)/s.fps,6)+' s')+
     two(select('scene.format','原图格式',s.format,{png:'PNG',bmp:'BMP'}),num('scene.seed','噪声种子',s.seed,'',1))+
     (w.length?info(w[0],'warn')+btn('tab:motion','查看轨迹','motion','text'):'')+
     btn('commonSize','统一设置相机分辨率','camera','line fill'))+
+    section('曝光采样',two(num('image.supersample','单轴空间采样',x.supersample,'',1),num('image.motion_samples','曝光时间采样',x.motion_samples,'',1))+
+      hint('小图近似显示曝光中点的光影、暗角与噪声。背景布、曝光积分和光学模糊请看精确预览。'))+
     section('独立标定板',check('plate.enabled','另拍标定板并估计相机',board.enabled)+
       (board.enabled?num('plate.square','棋盘单格边长',board.square*1000,'mm')+
         sub('台架中心 · 世界坐标 m')+triple('plate.center',board.center)+
         hint('独立均匀照明。每台相机拍 14 个拟合板位和 5 个检查板位。板位未覆盖或识别不足时会注明原因。'):
-        hint('关闭时只输出飞行原图和隔离的真值。标定目录保留为空。')))+
-    section('光照与灰度',
-      two(num('image.body','机体灰度',x.body),num('image.background','背景灰度',x.background))+
-      num('image.ambient','环境光占比',x.ambient*100,'%')+sub('指向光源的世界向量')+triple('image.light',x.light))+
-    section('噪声与采样',two(num('image.noise','噪声标准差',x.noise),num('image.blur','模糊标准差',x.blur,'px'))+
-      two(num('image.supersample','单轴空间采样',x.supersample,'',1),num('image.motion_samples','曝光时间采样',x.motion_samples,'',1))+
-      hint('多次采样会增加成像时间。下方小图显示曝光中点的几何预览，噪声和运动模糊请查看精确预览。')),
-    btn('export','检查并生成数据','render','primary fill')]
+        hint('关闭时只输出飞行原图和隔离的真值。标定目录保留为空。'))),
+    row(btn('precision','精确预览','focus','line grow'),btn('export','生成数据','render','primary grow'))]
+
 }
 export function jobStatus(job){
   const {action,done,total,phase,detail,path,ms}=job

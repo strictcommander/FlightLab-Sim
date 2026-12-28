@@ -1,5 +1,6 @@
 // 工程保存输入模型；送往成像器的快照保存已经变换到机体系的模型。
 import {spline,evaluate} from './motion.js'
+import {perturb,checkDisturbance} from './disturbance.js'
 import {Euler,Quaternion,Vector3,Matrix4} from 'three'
 const decoder=new TextDecoder('utf-8',{fatal:true}),encoder=new TextEncoder()
 export const V=a=>new Vector3(...a),norm=a=>V(a).length(),deg=Math.PI/180
@@ -18,6 +19,10 @@ export function poseAt(keys,t,mode='linear'){
   const a=keys[l],b=keys[r],u=Math.min(1,Math.max(0,(t-a.t)/(b.t-a.t)))
   if(mode==='cubic')return evaluate(spline(keys)[l],u)
   return {p:V(a.p).lerp(V(b.p),u).toArray(),q:new Quaternion(...a.q).slerp(new Quaternion(...b.q),u).normalize().toArray()}
+}
+// 关键帧始终编辑无扰动基准。所有观察视图和成像时间都由这条实际运动曲线取样。
+export function motionAt(s,t){
+  return perturb(poseAt(s.trajectory,t,s.interpolation),t,s.disturbance)
 }
 export function tick(s,c,i){return i/(c.fps??s.fps)+(c.offset??0)}
 export function interval(s){
@@ -41,6 +46,7 @@ export function defaultCamera(id,a=35,z=1.4,distance=2.4){
     target:[0,0,0],up:[0,0,1],offset:0,exposure:0,clock_offset:0,clock_ppm:0,drop:[]}
 }
 export const blankPlate=()=>({enabled:false,square:.15,center:[0,0,0]})
+export const newLamp=()=>({enabled:false,target:[0,0,0],distance:5,radius:.2,strength:1,roughness:.4})
 export function blankProject(name='新建实验'){
   return {schema:'flightlab.studio/1',name,source:{name:'',credit:''},
     body:{nose:'+X',up:'+Z',width:1.2,origin:[0,0,0],trim:[0,0,0]},
@@ -110,6 +116,17 @@ export function controlsCheck(p,m){
   need(Array.isArray(s.trajectory)&&s.trajectory.length&&s.trajectory.every((k,i)=>Number.isFinite(k.t)&&vec(k.p)&&vec(k.q,4)&&Math.abs(Math.hypot(...k.q)-1)<1e-6&&(!i||k.t>s.trajectory[i-1].t)),'关键帧时间须严格递增，位姿须为有效数值')
   need(s.interpolation===undefined||['linear','cubic'].includes(s.interpolation),'未知的轨迹插值方式')
   if(s.interpolation==='cubic')spline(s.trajectory)
+  if(Object.hasOwn(s,'disturbance'))checkDisturbance(s.disturbance)
+  if(Object.hasOwn(z,'shot_noise'))need(z.shot_noise===0||Number.isFinite(z.shot_noise)&&z.shot_noise>=.01&&z.shot_noise<=128,'光子噪声取 0 或 0.01 至 128')
+  if(Object.hasOwn(z,'falloff'))need(Number.isFinite(z.falloff)&&z.falloff>=0&&z.falloff<=.95,'暗角衰减需要在 0% 至 95% 之间')
+  if(Object.hasOwn(z,'backdrop'))need(typeof z.backdrop==='boolean','实验布景开关必须是布尔值')
+  if(Object.hasOwn(z,'lamp')){
+    const l=z.lamp
+    need(l&&Object.keys(l).length===6&&typeof l.enabled==='boolean'&&vec(l.target)
+      &&[l.distance,l.radius,l.strength,l.roughness].every(Number.isFinite),'真实光影参数不完整')
+    need(l.distance>0&&l.distance<=1e6&&l.radius>=0&&l.radius<=l.distance,'灯距须大于零，灯面半径不能超过灯距')
+    need(l.strength>=0&&l.strength<=100&&l.roughness>=.05&&l.roughness<=1,'灯光强度应为 0 至 100，粗糙度应为 0.05 至 1')
+  }
   need(Array.isArray(s.cameras)&&s.cameras.length&&new Set(s.cameras.map(c=>String(c.id).toLowerCase())).size===s.cameras.length,'至少要有一台相机，且编号不能重复')
   for(const c of s.cameras){
     const p=c.id+' 的'

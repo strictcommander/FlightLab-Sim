@@ -3,7 +3,9 @@ import {TrackballControls} from 'three/examples/jsm/controls/TrackballControls.j
 import {TransformControls} from 'three/examples/jsm/controls/TransformControls.js'
 import {audit} from './surface.js'
 import {fitTrajectory} from './framing.js'
-import {V,poseAt,fmt} from './project.js'
+import {PreviewLamp} from './lighting.js'
+import {V,poseAt,motionAt,fmt,interval} from './project.js'
+import {active,perturb,displacementBound} from './disturbance.js'
 import {CameraStrip,markGeometry,physicalMaterial} from './optics.js'
 
 const Z=new T.Vector3(0,0,1),colors=[0x2354ce,0x078278,0xb9651f,0x704ec3,0x448214,0xaf285f]
@@ -78,8 +80,10 @@ export class Viewport{
     key.position.set(.8,-1.4,3)
     const rim=new T.DirectionalLight(0xc3e0ff,1.35)
     rim.position.set(-2,1,.2)
-    world.add(new T.HemisphereLight(0xf5fbff,0x96a5c2,1.72),key,rim)
+    const sky=new T.HemisphereLight(0xf5fbff,0x96a5c2,1.72)
+    world.add(sky,key,rim)
     this.air=new T.Mesh(undefined,new T.MeshStandardMaterial({color:0xe2e7ec,metalness:.2,roughness:.57,side:T.DoubleSide}))
+    this.lamp=new PreviewLamp(r,world,this.air,[sky,key,rim])
     this.photo=new T.Mesh(undefined,physicalMaterial());this.photo.layers.set(1)
     this.dots=new T.Mesh(undefined,physicalMaterial(true,true));this.dots.renderOrder=2
     this.dotsPhoto=new T.Mesh(undefined,physicalMaterial(true));this.dotsPhoto.renderOrder=2;this.dotsPhoto.layers.set(1)
@@ -177,12 +181,13 @@ export class Viewport{
     if(s.trajectory.length>1&&(time<s.trajectory[0].t-1e-10||time>s.trajectory.at(-1).t+1e-10)){
       this.model.visible=false;this.markerRing.visible=false
     }else{
-      const x=poseAt(s.trajectory,time,s.interpolation)
-      if(this.view==='follow'){
-        // 相机和观察中心平移相同的量，保留用户拖动后的方向与倍率。
-        const delta=V(x.p).sub(this.model.position)
+      const base=poseAt(s.trajectory,time,s.interpolation),x=perturb(base,time,s.disturbance)
+      if(this.view==='follow'&&this.basePosition){
+        // 跟随基准轨迹，保留扰动相对镜头的位移。
+        const delta=V(base.p).sub(this.basePosition)
         this.cam.position.add(delta);this.track.target.add(delta)
       }
+      this.basePosition=V(base.p)
       this.model.visible=true;this.model.position.fromArray(x.p);this.model.quaternion.fromArray(x.q)
       this.model.updateMatrixWorld()
     }
@@ -214,8 +219,16 @@ export class Viewport{
         }
         path.push(points[j])
       }
-      if(path.length>1)this.route.add(lines(path,0x1b60e0,.9))
-      for(const [i,p] of points.entries()){
+      const disturbed=active(s.disturbance)
+      if(path.length>1)this.route.add(lines(path,disturbed?0x71869c:0x1b60e0,disturbed?.62:.9))
+      if(disturbed){
+        const [lo,hi]=points.length>1?[s.trajectory[0].t,s.trajectory.at(-1).t]:interval(s)
+        const n=Math.max(1,Math.min(16000,Math.ceil((hi-lo)*90)))
+        const actual=Array.from({length:n+1},(_,j)=>V(motionAt(s,lo+(hi-lo)*(j/n)).p))
+        this.route.add(lines(actual,0x0662da,1))
+      }
+      // 关键帧手柄只在编辑关键帧时显示，避免把它误当成机身标记。
+      if(this.dragKind==='translate'||this.dragKind==='rotate')for(const [i,p] of points.entries()){
         const dot=new T.Mesh(new T.SphereGeometry(a*.011,16,10),new T.MeshBasicMaterial({
           color:i===this.activeKey?0xf17425:0x285bcc,depthTest:false,depthWrite:false,transparent:true,opacity:.94}))
         dot.userData={kind:'key',index:i};dot.position.copy(p);dot.renderOrder=6
@@ -277,8 +290,14 @@ export class Viewport{
       // 按机体原点的包围球确定固定倍率，不随姿态缩放。
       let maxR=0
       for(let i=0;i<pos.length;i+=3)maxR=Math.max(maxR,point.fromArray(pos,i).length())
-      include(this.model.position,maxR)
-    }else if(whole||this.options.path&&!cfg||rig)fitTrajectory(surface,this.project.scene.trajectory,include,this.project.scene.interpolation)
+      include(this.basePosition??this.model.position,maxR+displacementBound(this.project.scene.disturbance,0))
+    }else if(whole||this.options.path&&!cfg||rig){
+      const s=this.project.scene
+      let maxR=0
+      if(active(s.disturbance))for(let i=0;i<pos.length;i+=3)maxR=Math.max(maxR,point.fromArray(pos,i).length())
+      const radius=displacementBound(s.disturbance,maxR)
+      fitTrajectory(surface,s.trajectory,(p,e=0)=>include(p,e+radius),s.interpolation)
+    }
     else addMesh(this.model.quaternion,this.model.position)
     if(rig){
       for(const c of this.project.scene.cameras){include(V(c.eye));include(V(c.target))}
@@ -354,6 +373,8 @@ export class Viewport{
       }
       if(this.dirty){
         this.dirty=false
+        const sphere=this.air.geometry.boundingSphere
+        this.lamp.apply(this.project.scene.imaging,sphere.center.clone().applyQuaternion(this.model.quaternion).add(this.model.position),sphere.radius)
         this.overlays();this.renderer.render(this.world,this.cam)
       }
     }catch(e){this.dirty=false;this.filmDirty=false;this.cb.error(e.message)}

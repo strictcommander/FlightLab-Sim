@@ -1,5 +1,6 @@
-import {need,blankPlate,diskRadius,xyzEuler,angles,setSpeed,poseAt,tick,controlsCheck,bodyMesh} from './project.js'
+import {need,blankPlate,newLamp,diskRadius,xyzEuler,angles,setSpeed,poseAt,tick,controlsCheck,bodyMesh} from './project.js'
 import {Surface} from './surface.js'
+import {newDisturbance} from './disturbance.js'
 
 // 只记录工程参数。三角网格按引用共享，换机型在用户确认后另开工程。
 export class History{
@@ -71,7 +72,7 @@ export function resizeCamera(c,w,h){
 }
 export function editable(el){
   if(el.type==='checkbox')return el.checked
-  if(el.type==='number'){
+  if(el.type==='number'||el.type==='range'){
     need(el.value!==''&&Number.isFinite(el.valueAsNumber),'请填写有效的数字')
     return el.valueAsNumber
   }
@@ -110,10 +111,14 @@ export function changeField(u,key,value){
     }
   }
   if(kind==='plate'&&!p.plate)p.plate=blankPlate()
-  const dst={plate:p.plate,body:p.body,layout:p.layout,key:k,scene:s,image:s.imaging,camera:c}[kind]
+  if(kind==='disturbance'&&!s.disturbance)s.disturbance=newDisturbance()
+  if(kind==='lamp'&&!s.imaging.lamp)s.imaging.lamp=newLamp()
+  if(kind==='image'&&['shot_noise','falloff','backdrop'].includes(id)&&!Object.hasOwn(s.imaging,id))
+    s.imaging[id]=id==='backdrop'?false:0
+  const dst={plate:p.plate,body:p.body,layout:p.layout,key:k,scene:s,image:s.imaging,camera:c,disturbance:s.disturbance,lamp:s.imaging.lamp}[kind]
   need(dst&&Object.hasOwn(dst,id),'没有找到该属性')
   if(key==='camera.id')need(!s.cameras.some((a,i)=>i!==ci&&a.id.toLowerCase()===value.toLowerCase()),'机位名称不可重复，且不区分大小写。')
-  if(key==='layout.whiteFraction'||key==='layout.inner'||key==='image.ambient')value/=100
+  if(key==='layout.whiteFraction'||key==='layout.inner'||key==='image.ambient'||key==='image.falloff')value/=100
   if(key==='plate.square'||key==='body.width'||key.startsWith('body.origin.')||key==='camera.exposure'||key==='camera.offset'||key==='camera.clock_offset')value/=1000
   if(ix!==undefined)dst[id][+ix]=value
   else dst[id]=value

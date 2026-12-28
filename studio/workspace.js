@@ -1,4 +1,4 @@
-import {$,input,select,num,two,check,info,pair,button as btn,axes,order} from './widgets.js'
+import {$,select,num,two,check,info,pair,button as btn,axes,order} from './widgets.js'
 import {blankProject,unpack,need,fmt} from './project.js'
 import {importModel,optimize,suffix} from './models.js'
 import {dialog,confirm,cancel,close,work,loading,modal} from './dialog.js'
@@ -14,7 +14,7 @@ export class Workspace{
     this.ui.example=example
     $('#welcome').hidden=true
     $('header.top').inert=false;$('#desktop').inert=false
-    this.reset(dirty?'model':'marks')
+    this.reset(dirty?'model':p.scene.disturbance?.enabled?'motion':'marks')
   }
   async open(data){
     await work('正在读取工程',()=>this.accept(unpack(data)))

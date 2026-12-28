@@ -1,5 +1,6 @@
 import * as T from 'three'
-import {V,poseAt,tick} from './project.js'
+import {V,motionAt,tick} from './project.js'
+import {lamps,lightingGL,StripLight} from './preview-optics.js'
 
 // 同一份表面三角形用于三维窗口和四机小图。片元在机体系内按实际半径判断。
 const vert=String.raw`
@@ -23,6 +24,7 @@ const fragment=String.raw`
 uniform vec3 sun;
 uniform float body,ambient;
 varying vec3 worldAt;
+${lightingGL}
 #ifdef MARK
 varying vec3 delta;
 varying vec2 radii;
@@ -30,6 +32,7 @@ varying float problem;
 #endif
 void main(){
   float albedo=body;
+  vec3 n=normalize(cross(dFdx(worldAt),dFdy(worldAt)));
   #ifdef MARK
   float dist=length(delta);
   if(dist>radii.y)discard;
@@ -39,14 +42,12 @@ void main(){
   return;
   #endif
   #endif
-  vec3 n=normalize(cross(dFdx(worldAt),dFdy(worldAt)));
-  float light=ambient+(1.-ambient)*max(0.,dot(n,sun));
-  gl_FragColor=vec4(vec3(light*albedo),1.);
+  gl_FragColor=vec4(vec3(lit(n,albedo)),1.);
 }`
 export function physicalMaterial(mark=false,design=false){
   return new T.ShaderMaterial({
     defines:{...(mark?{MARK:1}:{}),...(design?{DESIGN:1}:{})},side:T.DoubleSide,
-    uniforms:{sun:{value:new T.Vector3()},ambient:{value:.68},body:{value:.86}},
+    uniforms:{sun:{value:new T.Vector3()},ambient:{value:.68},body:{value:.86},...lamps()},
     vertexShader:vert,fragmentShader:fragment,depthWrite:!mark,polygonOffset:mark,polygonOffsetFactor:mark?-.5:0,polygonOffsetUnits:mark?-2:0
   })
 }
@@ -90,7 +91,8 @@ varying vec2 tex;
 uniform sampler2D image;
 uniform vec4 K,D;
 uniform vec2 dims;
-uniform float k3,pad;
+uniform float k3,pad,shade;
+uniform vec3 grain;
 void main(){
   vec2 a=(tex*dims-vec2(.5)-K.zw)/K.xy;
   vec2 p=a;
@@ -113,18 +115,32 @@ void main(){
   if(!ok||!(min(u.x,u.y)>=0.&&max(u.x,u.y)<=1.)){
     float band=step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)/9.));
     gl_FragColor=vec4(mix(vec3(.26,.31,.4),vec3(.72,.49,.31),band),1.);
-  }else gl_FragColor=texture2D(image,vec2(u.x,1.-u.y));
+  }else{
+    float fall=1.+shade*dot(a,a);
+    float y=texture2D(image,vec2(u.x,1.-u.y)).r*255./(fall*fall);
+    if(grain.x>0.||grain.y>0.){
+      vec2 cell=floor(gl_FragCoord.xy)+vec2(5.,11.)*grain.z;
+      vec3 h=fract(vec3(cell.xyx)*vec3(.1031,.11369,.13787));
+      h+=dot(h,h.yzx+19.19);
+      vec2 r=fract((h.xx+h.yz)*h.zy);
+      float z=sqrt(-2.*log(max(.0000001,r.x)))*cos(6.2831853*r.y);
+      y+=z*sqrt(grain.x*grain.x+grain.y*grain.y*y/128.);
+    }
+    gl_FragColor=vec4(vec3(y/255.),1.);
+  }
 }`
 export class CameraStrip {
   constructor(renderer){
     this.renderer=renderer
+    this.light=new StripLight()
     this.sensor=new T.PerspectiveCamera()
     this.sensor.layers.set(1)
     this.pass=new T.Scene();this.composite=new T.OrthographicCamera(-1,1,1,-1,0,2)
-    this.obj=new T.WebGLRenderTarget(4,4,{depthBuffer:true})
+    // 保留亮区超过传感器上限的光强，经过镜头衰减后再量化。
+    this.obj=new T.WebGLRenderTarget(4,4,{depthBuffer:true,type:T.HalfFloatType})
     this.dest=new T.WebGLRenderTarget(4,4,{depthBuffer:false})
     this.uniforms={image:{value:this.obj.texture},K:{value:new T.Vector4()},D:{value:new T.Vector4()},
-      k3:{value:0},dims:{value:new T.Vector2()},pad:{value:1.3}}
+      k3:{value:0},dims:{value:new T.Vector2()},pad:{value:1.3},shade:{value:0},grain:{value:new T.Vector3()}}
     this.pass.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
       uniforms:this.uniforms,
       vertexShader:'varying vec2 tex;void main(){tex=uv;gl_Position=vec4(position.xy,0.,1.);}',fragmentShader:lens,
@@ -132,7 +148,8 @@ export class CameraStrip {
     })))
     this.buffers=new WeakMap()
   }
-  render(world,model,s,c,time,canvas,scale){
+  render(air,s,c,time,canvas,refresh){
+    const {world,model}=air,scale=air.surface.span
     const r=this.renderer,u=this.uniforms,pad=c.dist.some(x=>x!==0)?1.4:1
     const width=Math.round(Math.min(600,Math.max(128,canvas.clientWidth*(window.devicePixelRatio||1)*1.3)))
     const height=Math.round(Math.max(1,Math.min(500,width*c.height/c.width)))
@@ -140,11 +157,24 @@ export class CameraStrip {
     const px=w*h
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
     u.K.value.fromArray(c.K);u.D.value.fromArray(c.dist);u.k3.value=c.dist[4];u.dims.value.set(c.width,c.height);u.pad.value=pad
+    const [fx,fy,cx,cy]=c.K,im=s.imaging
+    const far=(Math.max(cx,c.width-1-cx)/fx)**2+(Math.max(cy,c.height-1-cy)/fy)**2
+    u.shade.value=im.falloff&&far>0?(1/Math.sqrt(1-im.falloff)-1)/far:0
+    // 小图显示像素均值的近似噪声；原图另按每个传感器像素进行泊松抽样。
+    const factor=Math.min(1,Math.sqrt(px/(c.width*c.height)))
+    let phase=(s.seed+Math.round(time*1e6))>>>0
+    for(const ch of c.id)phase=(Math.imul(phase,31)+ch.charCodeAt(0))>>>0
+    u.grain.value.set(im.noise*factor,(im.shot_noise||0)*factor,phase%65536)
     this.obj.setSize(Math.ceil(w*pad*1.35),Math.ceil(h*pad*1.35));this.dest.setSize(w,h)
-    const pose=poseAt(s.trajectory,time,s.interpolation)
+    const pose=motionAt(s,time)
     model.position.fromArray(pose.p);model.quaternion.fromArray(pose.q)
-    const dist=V(c.eye).distanceTo(model.children[0].geometry.boundingSphere.center.clone().applyQuaternion(model.quaternion).add(model.position))
-    calibrated(this.sensor,c,Math.max(scale*1e-5,dist-scale*3),dist+scale*4,pad)
+    if(refresh)this.light.light(r,model,air.photo.material,air.dotsPhoto.material,im)
+    // 沿视轴收紧深度范围，避免近裁剪面离相机太近时薄翼前后表面相互覆盖。
+    const volume=air.surface.geo.boundingSphere
+    const eye=V(c.eye)
+    const dist=volume.center.clone().applyQuaternion(model.quaternion).add(model.position).sub(eye).dot(V(c.target).sub(eye).normalize())
+    const near=Math.max(scale*1e-5,dist-volume.radius*1.01)
+    calibrated(this.sensor,c,near,Math.max(near*2,dist+volume.radius*1.01),pad)
     const gray=s.imaging.background/255
     r.setRenderTarget(this.obj);r.setClearColor(new T.Color(gray,gray,gray),1)
     r.render(world,this.sensor)
@@ -166,10 +196,7 @@ export class CameraStrip {
     const group=air.model,op=group.position.clone(),oq=group.quaternion.clone(),r=this.renderer
     const bg=r.getClearColor(new T.Color()),alpha=r.getClearAlpha()
     const visible=group.visible,shadow=r.shadowMap.enabled;r.shadowMap.enabled=false;group.visible=true
-    for(const m of [air.photo.material,air.dotsPhoto.material]){
-      m.uniforms.sun.value.fromArray(s.imaging.light).normalize()
-      m.uniforms.ambient.value=s.imaging.ambient;m.uniforms.body.value=s.imaging.body/255
-    }
+    let previous
     const pending=[]
     try{
       for(const [index,canvas] of items){
@@ -178,7 +205,10 @@ export class CameraStrip {
         const reason=c.drop.includes(i)?'本帧丢弃':bad?'超出轨迹':''
         canvas.closest('.monitor').classList.toggle('unseen',!!reason)
         canvas.nextElementSibling.textContent=reason
-        if(!reason)pending.push(this.render(air.world,group,s,c,t,canvas,air.surface.span))
+        if(!reason){
+          pending.push(this.render(air,s,c,t,canvas,t!==previous))
+          previous=t
+        }
       }
     }finally{
       group.position.copy(op);group.quaternion.copy(oq);group.visible=visible;group.updateMatrixWorld()

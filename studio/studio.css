@@ -138,6 +138,21 @@ button.warnbtn{color:#aa4c1e;background:#fff4e7;margin-bottom:9px}
 .group:last-child{border-bottom:none}
 .group.selected{background:#f7faff;border-left:3px solid var(--blue);padding-left:calc(var(--pad) - 3px)}
 .grouphead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:13px}
+.grouphead .switch{gap:8px;font-size:12px}
+.adjust{display:grid;grid-template-columns:minmax(68px,max-content) minmax(42px,1fr) 87px;gap:10px;align-items:center;min-height:37px}
+.adjust>span{font-size:13px;color:#334c68}
+.adjust+.adjust,.fields+.adjust{margin-top:5px}
+.adjust input[type=range]{width:100%;margin:0;accent-color:#1e5fdc;cursor:pointer}
+.adjust input[type=range]:focus-visible{outline-offset:3px;outline:2px solid #397bfb;border-radius:4px}
+.adjust .field{height:31px}
+.adjust .field input{padding:0 4px 0 7px;font-variant-numeric:tabular-nums;appearance:textfield}
+.adjust .field input::-webkit-inner-spin-button{appearance:none}
+.adjust .field em{margin-right:7px}
+.motionSettings .seed{align-items:end;gap:9px;margin-top:10px}
+.motionSettings .delta{align-items:center;gap:6px;background:#edf5ff;padding:8px 9px;border-radius:5px}
+.motionSettings .delta strong{color:#1254a1;font-weight:600}
+.lampSettings input[type=range]{accent-color:#ae5b1d}
+.motionSettings .hint,.lampSettings .hint{color:#516c83}
 .mark-count{display:flex;align-items:center;gap:18px;padding-block:12px;background:#f9fbfe}
 .mark-count div{display:flex;align-items:center;gap:6px;font-size:12px;color:#576b84}
 .mark-count b{font-size:17px;font-weight:600;color:#1b354e}

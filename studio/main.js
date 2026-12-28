@@ -1,4 +1,4 @@
-import {need,fmt,V,defaultCamera,poseAt,tick} from './project.js'
+import {need,V,defaultCamera,motionAt,tick} from './project.js'
 import {allocate,makeMarker} from './surface.js'
 import {History,resizeCamera,editable,changeField,insertKey,extendKeys,nextId} from './edit.js'
 import {Viewport} from './viewport.js'
@@ -42,7 +42,7 @@ function tab(key,reset=false){
     if(key==='motion'){
       let near=0
       for(const [i,k] of keys().entries())if(Math.abs(k.t-u.time)<Math.abs(keys()[near].t-u.time))near=i
-      u.ki=near;u.time=keys()[near].t;u.mode='translate'
+      u.ki=near;u.time=keys()[near].t;u.mode=project().disturbance?.enabled?null:'translate'
     }
     if(key==='marks')u.v.options.points=true
     if(reset){
@@ -118,14 +118,15 @@ function typed(el){
     if(u.timeline.playing){u.timeline.stop();u.timeline.play()}
     return
   }
-  if(!el.dataset.field||el.closest('dialog'))return
-  const key=el.dataset.field
+  const key=el.dataset.field||el.dataset.slide
+  if(!key||el.closest('dialog'))return
   try{
     const value=editable(el)
     if(key==='cameraIndex')return selectCam(+value)
     if(key==='keyIndex')return selectKey(+value)
     change(()=>changeField(u,key,value))
     if(key==='body.width'||key==='nose'||key==='up')preset('fit')
+    if(key.startsWith('disturbance.')&&u.v.fixedView)u.v.preset(u.v.view,u.v.whole)
   }catch(e){side();throw e}
 }
 function help(){
@@ -133,9 +134,10 @@ function help(){
     <h3>从示例开始</h3><p>打开示例后直接播放。按住左键可向任意方向转动视角，用右键平移，滚轮缩放。点上方的机腹或俯视查看两面。</p>
     <h3>飞机与标记</h3><p>在飞机页导入网格，确定机头、机背、翼展和原点。布点页可选纯黑、黑底白圆或混合，点击重新布点。随机种子固定时布局可重复。点位图并排显示两面。单击圆点可选点，清单列出机体毫米坐标。标记红色表示检查未通过。</p>
     <h3>轨迹和相机</h3><p>选择“跟随”可让飞机保持在画面中央，选择“整段轨迹入镜”可查看全部运动。新建工程默认平滑过渡，位置和转动在关键帧两侧保持速度、加速度连续。旧工程保留原插值，可在轨迹页切换。拖动时间轴，按 K 在两帧间插入位姿。选择菱形，拖动彩色轴或旋转环。拖动菱形可改时间。相机页能拖动光心和目标点，镜头主点以左上像素中心为 (0,0)。每台相机使用共同帧数，帧率和开拍时刻可以独立设置。</p>
-    <h3>保存和输出</h3><p>Ctrl S 另存独立工程，Ctrl O 重开。小图显示曝光中点的几何预览。精确预览和数据生成使用同一套成像程序。原图和标定可用于求解，含答案的真值和场景输入须单独保管。</p>
+    <h3>运动扰动与成像</h3><p>轨迹页可调随机气流、姿态微振和位置扰动。关闭总开关可回到基准运动。相同种子可重放相同扰动。成像页可调读出噪声、光子噪声、光学模糊和暗角，开启真实光影能看到机翼投影和高光。精确预览显示成像结果。</p>
+    <h3>保存和输出</h3><p>Ctrl S 另存独立工程，Ctrl O 重开。小图显示曝光中点的几何预览，主视图区用实时阴影近似照明。精确预览与数据生成均使用同一套光线追踪程序。原图和标定可用于求解，含答案的真值和场景输入须单独保管。</p>
     <h3>快捷键</h3><p>空格 播放　← → 逐帧　F 适合窗口　I 点号　Tab 展开主视区　Esc 退出贴点　Ctrl Z 撤销　Ctrl Y 重做</p>
-    <p class="hint">示例几何来自 NASA X-57 Maxwell，经坐标对齐、减面与等比缩放。1.20 m 是教学设定。NASA 未认证此实验或结果。</p></div>`,btn('close','知道了',null,'primary'),'guideBox')
+    <p class="hint">请在飞机页查看当前模型的来源。示例尺寸、灯光与扰动均为演示设定。</p></div>`,btn('close','知道了',null,'primary'),'guideBox')
 }
 function copyKey(){
   const k=keys()[u.ki],t=u.time
@@ -244,7 +246,10 @@ async function run(action){
     case 'eye':case 'target':
       if(!u.v.options.cameras)preset('rig')
       setMode(id);break
-    case 'aim':change(()=>{camera().target=poseAt(keys(),u.time,s.interpolation).p});break
+    case 'aim':change(()=>{camera().target=motionAt(s,u.time).p});break
+    case 'rerollMotion':
+      change(()=>{s.disturbance.seed=(s.disturbance.seed+1)>>>0});break
+    case 'lampAim':change(()=>{s.imaging.lamp.target=motionAt(s,u.time).p});break
     case 'intrinsicsAll':
       confirm('复制相机内参','<p>将 '+cameraTag(u.ci)+' 的分辨率、镜头内参与畸变系数应用到所有相机，保留各自位置、朝向和时钟。</p>','copyK','应用');break
     case 'copyK':{
@@ -312,6 +317,10 @@ function bind(){
   document.addEventListener('dblclick',guarded(e=>{
     if(e.target.closest('.monitor')&&!modal.open)return run('precision')
   }))
+  document.addEventListener('input',e=>{
+    const el=e.target
+    if(el.dataset.slide)el.closest('.adjust').querySelector('input[type=number]').value=el.value
+  })
   document.addEventListener('change',guarded(e=>{
     if(e.target.type==='file')return u.workspace.chosen(e.target.files)
     if(u.p)typed(e.target)
